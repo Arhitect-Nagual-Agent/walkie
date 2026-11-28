@@ -71,6 +71,29 @@ def test_a_session_waiting_for_your_permission_says_what_for_and_how_long():
     assert "«web» (Claude Code): WAITING FOR THE USER'S PERMISSION to run a command (node --test) for 8 min" in text
 
 
+def two_sessions() -> View:
+    docs = Session(id="d1", title="Docs", state="idle", last_text="Pushed.", last_ts=NOW - 30)
+    web = Session(id="w1", title="Web", state="waiting", last_ts=NOW - 300)
+    return View(sessions=[docs, web], now=NOW)
+
+
+def test_a_session_named_a_phrase_ago_is_not_the_one_a_new_name_means():
+    # the video's VS Code run, 28.11: «Tell docs to push», then «Tell API: not yet…» with no API session — the model
+    # chose docs, and walkie sent it there unasked, because docs had been named a phrase ago
+    b, _ = brain(calls(("send_task", {"session": "Docs", "text": "not yet, first add a line about pagination to the "
+                                                                       "README"})))
+    b.remember(NOW - 20, "Tell docs to push.", "Sent to docs.")
+    decision = b.decide("Tell API: not yet, first add a line about pagination to the README.", two_sessions())
+    assert decision.actions == [] and decision.confirm is not None and "Docs" in decision.say
+
+
+def test_it_still_means_the_session_named_a_moment_ago():
+    b, _ = brain(calls(("send_task", {"session": "Docs", "text": "push"})))
+    b.remember(NOW - 20, "how are the docs?", "Docs is waiting for you: push?")
+    decision = b.decide("tell them to push", two_sessions())
+    assert [(a.kind, a.session, a.text) for a in decision.actions] == [("send", "d1", "push")]
+
+
 def test_a_task_goes_out_only_when_the_words_ask_to_send():
     b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "add tests too"})))
     decision = b.decide("tell the backend to add tests too", view())

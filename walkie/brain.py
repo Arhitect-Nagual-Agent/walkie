@@ -82,7 +82,10 @@ WORD = re.compile(r"\w{3,}")
 TOKEN = re.compile(r"\w+")
 YOURS = 0.8  # the share of a text's words that must be yours for it to go out without a read-back
 SHORT_WORDS = 2  # a text of one or two words: every one of them must be yours
-RECENT_S = 120.0  # a session you named this long ago is still «it»
+RECENT_S = 120.0  # a session you named this long ago is still «it»…
+# …when you say «it»: the words that point back at a session named before
+REFERS = re.compile(r"\b(it|its|him|her|them|they|that one|this one|the same one|ему|ей|им|его|её|ее|их|него|неё|нее|"
+                    r"них|туда|там|тому|той|этому|этой|пусть|пускай)\b", re.I)
 # words too common to name a session by: «Fix the login bug» is not named by your «the»
 COMMON = frozenset("the and for not you are was has its all new fix add get set run use how who why out into with from "
                    "this that what when your about them they then than have will tell send ask task session".split())
@@ -347,7 +350,10 @@ class Brain:
                 continue
             if read:  # after a reading only words are taken
                 calls = [(name, args) for name, args in calls if name == "reply"]
-            lately = " ".join(heard for at, heard, _ in self._history if view.now - at <= RECENT_S)
+            # A session named a moment ago is «it» only when this phrase says «it»: «Tell API: not yet…» after «tell
+            # docs to push» must not go to docs (the video's VS Code run, 28.11 — sent there unasked)
+            lately = " ".join(heard for at, heard, _ in self._history if view.now - at <= RECENT_S) \
+                if REFERS.search(words) else ""
             decision = self._decision(calls, words, names, read, f"{words} {lately}", len(view.sessions) <= 1)
             decision.actions = shown + decision.actions
             return decision
