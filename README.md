@@ -8,12 +8,12 @@ Claude Code or Codex session is done or waiting for you, and puts your answer in
 session — VS Code tabs and terminals — plus Codex in VS Code.
 
 <p align="center">
-  <img src="docs/media/walkie.gif" width="800" alt="A live run: «Hey Jarvis, how's it going?» — walkie sums up four real Claude Code sessions in one breath: API asks whether to deploy, docs asks to push, web waits for permission to run its tests.">
+  <a href="https://arhitect-nagual-agent.github.io/walkie/"><img src="docs/media/walkie.gif" width="800" alt="A live run in VS Code: «Hey Jarvis, how's it going?» — walkie sums up three Claude Code tabs and Codex in one breath: API asks whether to deploy, docs asks to push, web waits for permission to run its tests."></a>
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/Arhitect-Nagual-Agent/walkie/releases/download/v0.1.0/walkie.mp4">▶ The one-minute video, with sound</a></b><br>
-  <sub>Four real Claude Code sessions and walkie's real replies, recorded live. The human voice is synthesized.</sub>
+  <b><a href="https://arhitect-nagual-agent.github.io/walkie/">▶ Watch the video, with sound</a></b> (3½ min, every scenario)<br>
+  <sub>Recorded live in VS Code: Claude Code tabs and Codex at work, walkie's real replies. The human voice is synthesized.</sub>
 </p>
 
 ```text
@@ -138,7 +138,7 @@ Prefer Claude Code's own plugin manager? `walkie setup --no-plugin`, then in a C
             senior  Claude Code, Opus, read-only ◀─ questions that take thought
 ```
 
-~3,700 lines of Python, a 300-line VS Code extension and a 260-line Claude Code plugin — one evening's read. Each
+~4,000 lines of Python, a 300-line VS Code extension and a 300-line Claude Code plugin — one evening's read. Each
 part is one file with one job:
 
 | File | Job |

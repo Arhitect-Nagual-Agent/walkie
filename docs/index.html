@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>walkie — a walkie-talkie for your coding agents</title>
+<meta name="description" content="Talk to your Claude Code and Codex sessions from the couch: walkie tells you who's done or waiting for you, and puts your answer into that session.">
+<meta property="og:title" content="walkie — a walkie-talkie for your coding agents">
+<meta property="og:description" content="Recorded live in VS Code: four Claude Code sessions and Codex, and walkie's real replies.">
+<meta property="og:image" content="https://arhitect-nagual-agent.github.io/walkie/media/poster.jpg">
+<meta property="og:url" content="https://arhitect-nagual-agent.github.io/walkie/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { color-scheme: dark; --bg: #07090d; --text: #e8edf2; --muted: #8a94a6; --amber: #ffb000; --line: #2a313c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 Inter, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 36px 16px 56px; }
+  h1 { font-size: clamp(28px, 4.4vw, 46px); line-height: 1.15; margin: 0 0 10px; letter-spacing: -0.02em; }
+  h1 b { color: var(--amber); }
+  .lead { color: var(--muted); margin: 0 0 26px; font-size: clamp(16px, 2vw, 19px); max-width: 860px; }
+  video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px;
+          border: 1px solid var(--line); background: #000; }
+  .note { color: var(--muted); font-size: 14px; margin: 12px 0 30px; }
+  pre { background: #0d1117; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 22px;
+        overflow-x: auto; font: 14px/1.7 "Cascadia Mono", Consolas, monospace; }
+  pre span { color: var(--amber); user-select: none; }
+  .links { display: flex; gap: 12px; flex-wrap: wrap; }
+  .links a { padding: 10px 20px; border-radius: 999px; font-weight: 700; text-decoration: none; background: var(--amber);
+             color: var(--bg); }
+  .links a.plain { background: transparent; color: var(--text); border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+  <h1><b>walkie</b> — a walkie-talkie for your coding agents</h1>
+  <p class="lead">Put on a headset and walk away from the keyboard: walkie tells you when a Claude Code or Codex session
+    is done or waiting for you, and puts your answer into that session.</p>
+  <video controls playsinline preload="metadata" poster="media/poster.jpg"
+         src="https://github.com/Arhitect-Nagual-Agent/walkie/releases/download/v0.1.1/walkie.mp4"></video>
+  <p class="note">Recorded live in VS Code: four Claude Code sessions and Codex at work, and walkie's real replies. The
+    human voice is synthesized; Claude Code's usage banner is blurred. Music: “Dream Pop” by Holizna (CC0).</p>
+  <pre><span>$ </span>pipx install git+https://github.com/Arhitect-Nagual-Agent/walkie
+<span>$ </span>walkie setup</pre>
+  <div class="links">
+    <a href="https://github.com/Arhitect-Nagual-Agent/walkie">walkie on GitHub</a>
+    <a class="plain" href="https://github.com/Arhitect-Nagual-Agent/walkie#quick-start">Quick start</a>
+    <a class="plain" href="https://github.com/Arhitect-Nagual-Agent/walkie/releases/download/v0.1.1/walkie.mp4">Download the video</a>
+  </div>
+</main>
+</body>
+</html>
