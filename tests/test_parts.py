@@ -143,6 +143,21 @@ def test_doctor_speaks_json_for_agents(tmp_path: Path, monkeypatch, capsys):
     assert next(c for c in checks if c["check"] == "ElevenLabs key")["ok"] is False
 
 
+def test_doctor_warns_when_claude_code_is_too_old_for_the_plugin(tmp_path: Path, monkeypatch, capsys):
+    # found live on 28.11: an old `claude` on PATH (2.1.138) next to a new one inside VS Code, and doctor said «ok»
+    from walkie.__main__ import main
+
+    class Done:  # every command doctor runs answers so: `claude --version`, and VS Code's `code` (not found)
+        stdout, stderr, returncode = "2.1.138 (Claude Code)\n", "", 1
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("WALKIE_CLAUDE", str(tmp_path / "claude.exe"))
+    monkeypatch.setattr("walkie.__main__.subprocess.run", lambda *a, **k: Done())
+    main(["doctor", "--json"])
+    row = next(c for c in json.loads(capsys.readouterr().out) if c["check"] == "Claude Code")
+    assert "2.1.138" in row["detail"] and "2.1.275" in row["detail"] and "plugin" in row["detail"]
+
+
 def test_doctor_shows_a_broken_setting_instead_of_crashing(tmp_path: Path, monkeypatch, capsys):
     from walkie.__main__ import main
 

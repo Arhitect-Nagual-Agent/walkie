@@ -25,6 +25,7 @@ from walkie import __version__
 from walkie.config import Config, ConfigError, mask, set_value, write_private
 
 log = logging.getLogger("walkie")
+PLUGIN_NEEDS = (2, 1, 275)  # the first Claude Code with hooks modules, which the plugin is
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -225,6 +226,10 @@ def doctor(config: Config, args) -> int:
             version = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             version = ""
+    found = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    if found and tuple(map(int, found.groups())) < PLUGIN_NEEDS:
+        version += (f" — older than {'.'.join(map(str, PLUGIN_NEEDS))}: sessions started with it don't load walkie's "
+                    "plugin (`claude update`; VS Code's own Claude Code updates by itself)")
     check("Claude Code", bool(version), version or "not found — set WALKIE_CLAUDE; the senior and the plugin need it")
     plugin = install.plugin_status(config.home, config.claude_projects.parent)
     check("Claude Code plugin", plugin["installed"], plugin["how"] or "run `walkie setup`")
