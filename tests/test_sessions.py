@@ -39,6 +39,39 @@ def tool_result(tool_id: str, ts: float) -> dict:
             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}}
 
 
+def thinking(ts: float, stop: str = "end_turn") -> dict:
+    return {"type": "assistant", "timestamp": iso(ts),
+            "message": {"id": "m1", "content": [{"type": "thinking", "thinking": "", "signature": "s"}],
+                        "stop_reason": stop}}
+
+
+def test_an_answer_written_in_two_lines_is_heard_whole(tmp_path):
+    # the video's run 3, 28.11: Claude Code writes a final answer's thinking and its words as two lines, both
+    # «end_turn»; the first closed the turn, and «Should I push it?» in the second was never told
+    transcript = tmp_path / "proj" / "docs.jsonl"
+    write(transcript, user("document it, commit it, then ask me whether to push", T0), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    watcher.poll(T0)
+    write(transcript, thinking(T0 + 10), mtime=T0 + 10)
+    sessions, events = watcher.poll(T0 + 10)
+    assert sessions[0].state == "working" and events == []
+    write(transcript, assistant(T0 + 10, "Committed.\n\n**Should I push it?** It would go to main on origin."),
+          mtime=T0 + 10)
+    sessions, events = watcher.poll(T0 + 11)
+    assert sessions[0].state == "waiting" and [e.kind for e in events] == ["waiting"]
+
+
+def test_a_turn_that_ends_without_words_ends_at_its_duration_line(tmp_path):
+    transcript = tmp_path / "proj" / "infra.jsonl"
+    write(transcript, user("bump the base image", T0), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    watcher.poll(T0)
+    write(transcript, thinking(T0 + 400), {"type": "system", "subtype": "turn_duration", "timestamp": iso(T0 + 400),
+                                           "durationMs": 400_000}, mtime=T0 + 400)
+    sessions, events = watcher.poll(T0 + 401)
+    assert sessions[0].state == "idle" and [e.kind for e in events] == ["done"]
+
+
 def test_a_call_waiting_for_your_permission_keeps_its_session_waiting_until_it_is_answered(tmp_path):
     # the video's run 2, 28.11: walkie said «web needs your permission», then eight minutes later «web is still
     # grinding» — the ask came through the plugin, and the transcript alone showed a turn under way

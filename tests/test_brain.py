@@ -185,6 +185,11 @@ def test_speech_is_cut_at_a_sentence(text, limit, expected):
     assert for_speech(text, limit) == expected
 
 
+def test_a_name_with_underscores_is_said_as_words():
+    # the video's run 3, 28.11: «list_users» was said «listusers»
+    assert for_speech("Pagination for list_users is in __init__.py.") == "Pagination for list users is in init.py."
+
+
 def test_tags_are_dropped_for_a_voice_without_them():
     assert for_speech("[warmly] Nice work.", tags=False) == "Nice work."
 

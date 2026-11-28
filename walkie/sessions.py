@@ -259,6 +259,8 @@ def _claude_line(track: _Track, line: dict, announce: bool) -> list[Event]:
         _claude_user(track, line, ts)
     elif kind == "assistant":
         return _claude_assistant(track, line, ts, announce)
+    elif kind == "system" and line.get("subtype") == "turn_duration" and track.turn_open:
+        return _turn_ended(track, ts, announce)  # Claude Code's own mark of a turn's end
     return []
 
 
@@ -299,11 +301,13 @@ def _claude_user(track: _Track, line: dict, ts: float) -> None:
 def _claude_assistant(track: _Track, line: dict, ts: float, announce: bool) -> list[Event]:
     session = track.session
     message = line.get("message") or {}
+    said = False
     for block in message.get("content") or []:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "text" and str(block.get("text", "")).strip():
             session.last_text = _kept(str(block["text"]).strip())
+            said = True
         elif block.get("type") == "tool_use":
             name = str(block.get("name", ""))
             step = str((block.get("input") or {}).get("description") or name)
@@ -320,16 +324,24 @@ def _claude_assistant(track: _Track, line: dict, ts: float, announce: bool) -> l
         track.asked = True
         if announce:
             events.append(Event("waiting", _snapshot(session, "waiting"), (ts or 0) - track.turn_start))
-    if stop == "end_turn" and track.turn_open:
-        track.turn_open = False
-        track.pending.clear()
-        track.issued.clear()
-        worked = (ts or session.last_ts) - track.turn_start
-        if announce and _asks(session.last_text):
-            events.append(Event("waiting", _snapshot(session, "waiting"), worked))
-        elif announce and worked >= LONG_TURN_S:
-            events.append(Event("done", _snapshot(session, "idle"), worked))
+    # A final answer's thinking comes in a line of its own, «end_turn» too, and its words in the next (Claude Code
+    # 2.1.332, the video's run 3): the turn ends with the words — or, for an answer with none, at «turn_duration».
+    if stop == "end_turn" and track.turn_open and said:
+        events += _turn_ended(track, ts, announce)
     return events
+
+
+def _turn_ended(track: _Track, ts: float, announce: bool) -> list[Event]:
+    session = track.session
+    track.turn_open = False
+    track.pending.clear()
+    track.issued.clear()
+    worked = (ts or session.last_ts) - track.turn_start
+    if announce and _asks(session.last_text):
+        return [Event("waiting", _snapshot(session, "waiting"), worked)]
+    if announce and worked >= LONG_TURN_S:
+        return [Event("done", _snapshot(session, "idle"), worked)]
+    return []
 
 
 def _state(track: _Track, now: float, ask: dict | None = None) -> State:
