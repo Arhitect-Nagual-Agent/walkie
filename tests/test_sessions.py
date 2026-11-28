@@ -3,6 +3,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from walkie.sessions import ClaudeWatcher, CodexWatcher, Watchers
 
 T0 = 1_800_000_000.0
@@ -30,6 +32,52 @@ def assistant(ts: float, text: str = "", tools: tuple[str, ...] = (), stop: str 
     content = [{"type": "text", "text": text}] if text else []
     content += [{"type": "tool_use", "id": f"t{i}{ts}", "name": name, "input": {}} for i, name in enumerate(tools)]
     return {"type": "assistant", "timestamp": iso(ts), "message": {"content": content, "stop_reason": stop}}
+
+
+def tool_result(tool_id: str, ts: float) -> dict:
+    return {"type": "user", "timestamp": iso(ts), "cwd": "/work/app", "toolUseResult": {},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}}
+
+
+def test_a_call_waiting_for_your_permission_keeps_its_session_waiting_until_it_is_answered(tmp_path):
+    # the video's run 2, 28.11: walkie said «web needs your permission», then eight minutes later «web is still
+    # grinding» — the ask came through the plugin, and the transcript alone showed a turn under way
+    transcript = tmp_path / "proj" / "web.jsonl"
+    asks: dict = {}
+    watcher = ClaudeWatcher(tmp_path, asks=lambda: asks)
+    write(transcript, user("change the button, then run node --test", T0), mtime=T0)
+    watcher.poll(T0)
+    asks["web"] = {"action": "PowerShell node --test", "at": T0 + 2.5}  # the plugin's word, before the call's line
+    session = watcher.poll(T0 + 3)[0][0]
+    assert (session.state, session.asking) == ("waiting", "PowerShell node --test")
+    write(transcript, assistant(T0 + 2, tools=("PowerShell",), stop="tool_use"), mtime=T0 + 3)
+    session = watcher.poll(T0 + 480)[0][0]
+    assert (session.state, session.asking, session.asking_since) == ("waiting", "PowerShell node --test", T0 + 2.5)
+    write(transcript, tool_result(f"t0{T0 + 2}", T0 + 490), mtime=T0 + 490)  # answered: the command ran
+    session = watcher.poll(T0 + 491)[0][0]
+    assert (session.state, session.asking) == ("working", "")
+
+
+def test_a_later_call_of_the_same_tool_is_not_the_one_that_asked(tmp_path):
+    transcript = tmp_path / "proj" / "api.jsonl"
+    write(transcript, user("run the tests", T0), assistant(T0 + 2, tools=("PowerShell",), stop="tool_use"),
+          mtime=T0 + 2)
+    asks = {"api": {"action": "PowerShell python -m unittest", "at": T0 + 2.5}}
+    watcher = ClaudeWatcher(tmp_path, asks=lambda: asks)
+    assert watcher.poll(T0 + 3)[0][0].state == "waiting"
+    write(transcript, tool_result(f"t0{T0 + 2}", T0 + 30), assistant(T0 + 31, tools=("PowerShell",), stop="tool_use"),
+          mtime=T0 + 31)
+    session = watcher.poll(T0 + 32)[0][0]
+    assert (session.state, session.asking) == ("working", "")
+
+
+def test_a_question_in_its_dialog_is_not_a_permission(tmp_path):
+    transcript = tmp_path / "proj" / "db.jsonl"
+    write(transcript, user("pick a db", T0), assistant(T0 + 3, tools=("AskUserQuestion",), stop="tool_use"),
+          mtime=T0 + 3)
+    asks = {"db": {"action": "AskUserQuestion", "at": T0 + 3.5}}
+    session = ClaudeWatcher(tmp_path, asks=lambda: asks).poll(T0 + 4)[0][0]
+    assert (session.state, session.asking) == ("waiting", "")
 
 
 def test_a_session_is_working_then_done_and_a_long_turn_is_announced(tmp_path):
@@ -62,6 +110,23 @@ def test_a_question_at_the_end_of_an_answer_waits_for_you(tmp_path):
     sessions, events = watcher.poll(T0 + 6)
     assert sessions[0].state == "waiting"
     assert [e.kind for e in events] == ["waiting"]  # a short turn that asks is still worth saying
+
+
+@pytest.mark.parametrize("text, waits", [
+    ("**Do you want me to deploy?** I saw no deploy script, so if yes, tell me how and where to deploy.", True),
+    ("Do you want me to push this to origin? main has no upstream, so I'd run git push -u origin main.", True),
+    ("Which one do you want?\n\n- Postgres: what you run now\n- SQLite: no server to run", True),
+    ("All 42 tests pass.", False),
+    ("Why did it fail? The cache key ignored the locale.\n\nFixed in `cache.py`.", False),
+    ("The docs are at https://example.com/api?page=2 now.", False),
+    ("Renamed `is_ready?` to `ready`.", False),
+])
+def test_an_answer_waits_for_you_when_its_end_asks(tmp_path, text, waits):
+    # the video's run 2, 28.11: «Do you want me to deploy? I saw no deploy script…» — a question with words after it
+    # was not heard as one, and walkie said only «API finished pagination»
+    transcript = tmp_path / "proj" / "s.jsonl"
+    write(transcript, user("go", T0), assistant(T0 + 5, text), mtime=T0 + 5)
+    assert (ClaudeWatcher(tmp_path).poll(T0 + 6)[0][0].state == "waiting") is waits
 
 
 def test_ask_user_question_tool_waits_while_open(tmp_path):

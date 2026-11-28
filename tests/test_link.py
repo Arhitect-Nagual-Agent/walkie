@@ -123,6 +123,21 @@ def test_events_and_turns_are_reported(link):
     assert link.sessions()["s1"]["running"] is None
 
 
+def test_a_permission_asked_is_kept_until_its_turn_moves_on(link):
+    plugin(link, "POST", "/link/hello", {}, session="s1")
+    plugin(link, "POST", "/link/event", {"kind": "turn_start", "turnId": "t1"}, session="s1")
+    assert link.asks() == {}
+    before = time.time()
+    plugin(link, "POST", "/link/event", {"kind": "waiting", "action": "PowerShell node --test"}, session="s1")
+    ask = link.asks()["s1"]
+    assert ask["action"] == "PowerShell node --test" and before <= ask["at"] <= time.time()
+    plugin(link, "POST", "/link/event", {"kind": "turn_complete", "turnId": "t1"}, session="s1")
+    assert link.asks() == {}
+    plugin(link, "POST", "/link/event", {"kind": "waiting", "action": "Edit app.py"}, session="s1")
+    plugin(link, "POST", "/link/event", {"kind": "turn_start", "turnId": "t2"}, session="s1")
+    assert link.asks() == {}  # a new turn: what was asked before is not asked any more
+
+
 def test_the_bridge_is_signed_both_ways(link):
     status, _, proven = bridge(link, "POST", "/bridge/hello", {"folders": ["/work"], "focused": True})
     assert status == 200 and proven

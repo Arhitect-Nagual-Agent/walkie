@@ -31,7 +31,7 @@ import numpy as np
 
 from walkie.audio import rms
 from walkie.brain import Action, Decision, View, digest, for_speech, names_of
-from walkie.sessions import Event, Session
+from walkie.sessions import ASKING, Event, Session, permission_words
 
 log = logging.getLogger("walkie")
 
@@ -59,10 +59,6 @@ _POLITE = r"(?:please|thanks|thank you|now|пожалуйста|спасибо|�
 YES = re.compile(rf"^\W*{_YES_WORD}(?:\W+(?:{_YES_WORD}|{_POLITE}))*\W*$", re.I)
 CANCEL = re.compile(r"^\W*(?:no|nope|cancel|never ?mind|forget it|нет|отмена|не надо|забей)\b", re.I)
 SENTENCE = re.compile(r"[^.!?]*[.!?]")
-# a tool that waits for your permission, said as a person would say it (on Windows the shell tool is «PowerShell»)
-PERMISSION_WORDS = {"Bash": "to run a command", "PowerShell": "to run a command", "Edit": "to edit a file",
-                    "MultiEdit": "to edit a file", "Write": "to write a file", "NotebookEdit": "to edit a notebook"}
-ASKING = ("AskUserQuestion",)  # the session asks you something: told once, from its transcript
 ACK, FILLER = "Yes?", "One sec."
 NO_BRAIN = "My brain isn't answering right now, so I did nothing."
 DEAF = "I couldn't hear that — the speech recognition failed. Say it again?"
@@ -140,10 +136,10 @@ class Radio:
             session = next((s for s in sessions if s.id == event.get("session")), None)
             title = session.title if session and session.title else "A session"
             if event.get("kind") == "waiting":
-                tool = str(event.get("action") or "a tool").split(" ")[0]
-                if tool in ASKING:  # a question, not a permission: its transcript tells it already («… is waiting for you»)
+                action = str(event.get("action") or "")
+                if action.split(" ")[0] in ASKING:  # a question: its transcript tells it already («… is waiting for you»)
                     continue
-                self._tell(f"{title} needs your permission {PERMISSION_WORDS.get(tool, f'for {tool}')}.")
+                self._tell(f"{title} needs your permission {permission_words(action)}.")
             elif event.get("kind") == "dropped":  # «Queued» was said; it never started — say so
                 reason = str(event.get("reason") or "no reason given").rstrip(".")
                 self._tell(f"{title} didn't take your task: {reason}.")

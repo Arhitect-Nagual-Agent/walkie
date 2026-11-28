@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Literal
 
 from walkie.llm import Model, Tool
-from walkie.sessions import Session
+from walkie.sessions import Session, permission_words
 
 log = logging.getLogger("walkie")
 
@@ -227,6 +227,9 @@ def _describe(name: str, s: Session, now: float) -> str:
     thread = f", thread «{s.topic}»" if s.topic else ""
     if s.state == "working":
         state = f"working for {_span(now - s.turn_ts)}"
+    elif s.state == "waiting" and s.asking:
+        state = (f"WAITING FOR THE USER'S PERMISSION {permission_words(s.asking, detail=True)} "
+                 f"for {_span(now - s.asking_since)}")
     elif s.state == "waiting":
         state = "WAITING FOR THE USER"
     else:

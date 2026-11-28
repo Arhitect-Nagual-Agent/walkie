@@ -73,7 +73,7 @@ def build(config: Config):
     from walkie.wake import WakeWord
 
     link = Link(config.port, config.token())
-    watchers = make_watchers(config, linked=lambda: set(link.sessions()))
+    watchers = make_watchers(config, linked=lambda: set(link.sessions()), asks=link.asks)
     keyboard = make_keyboard() if config.codex_typing and "codex" in config.watch else None
     voice = make_voice(config)
     system = load_prompt(config.home, config.name, voice.tags, codex_typing=keyboard is not None)
@@ -88,13 +88,13 @@ def build(config: Config):
     return radio, link
 
 
-def make_watchers(config: Config, linked=set):
+def make_watchers(config: Config, linked=set, asks=dict):
     from walkie.sessions import ClaudeWatcher, CodexWatcher, Watchers
 
     senior_folder = re.sub(r"[^A-Za-z0-9]", "-", str(config.senior_dir))  # how Claude Code names a project folder
     parts = []
     if "claude" in config.watch:
-        parts.append(ClaudeWatcher(config.claude_projects, linked=linked, skip=(senior_folder,)))
+        parts.append(ClaudeWatcher(config.claude_projects, linked=linked, skip=(senior_folder,), asks=asks))
     if "codex" in config.watch:
         parts.append(CodexWatcher(config.codex_home))
     return Watchers(*parts)

@@ -62,6 +62,15 @@ def test_the_digest_marks_who_waits_and_lists_closed_threads_and_tabs():
     assert "column 1: «Backend API» (on screen, pinned)" in text
 
 
+def test_a_session_waiting_for_your_permission_says_what_for_and_how_long():
+    # the video's run 2, 28.11: «Web is still grinding on the CTA button», eight minutes after it asked to run a command
+    web = Session(id="w1", title="web", state="waiting", asking="PowerShell node --test", asking_since=NOW - 480,
+                  turn_ts=NOW - 490, last_ts=NOW - 485, last_prompt="change the button, then run node --test")
+    v = View(sessions=[web], now=NOW)
+    text = digest(v, names_of(v))
+    assert "«web» (Claude Code): WAITING FOR THE USER'S PERMISSION to run a command (node --test) for 8 min" in text
+
+
 def test_a_task_goes_out_only_when_the_words_ask_to_send():
     b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "add tests too"})))
     decision = b.decide("tell the backend to add tests too", view())

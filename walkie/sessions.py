@@ -51,6 +51,22 @@ CODEX_INDEX = "session_index.jsonl"
 CODEX_NOT_YOURS = ("Guardian review",)  # threads Codex starts to review its own work
 CODEX_META_BYTES = 2_000_000
 CODEX_RECENT_DAYS = 7
+PARAGRAPH = re.compile(r"\n\s*\n")
+CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.S)
+LIST_LINE = re.compile(r"\s*(?:[-*•]|\d+[.)])\s")
+QUESTION = re.compile(r"\?(?=[\s*_)\]\"'»”]|$)")  # a sentence's end, not «?page=2»
+ASK_SLACK_S = 1.0  # the call that asked was made before its plugin's word; one made later is another call
+# What a tool waits for your permission to do, said as a person would say it (on Windows the shell tool is «PowerShell»)
+PERMISSION_WORDS = {"Bash": "to run a command", "PowerShell": "to run a command", "Edit": "to edit a file",
+                    "MultiEdit": "to edit a file", "Write": "to write a file", "NotebookEdit": "to edit a notebook"}
+ASKING = ("AskUserQuestion",)  # the session asks you something: a question, not a permission — its transcript tells it
+
+
+def permission_words(action: str, detail: bool = False) -> str:
+    """«to run a command» for a plugin's «PowerShell node --test»; with ``detail``, «to run a command (node --test)»."""
+    tool, _, target = action.strip().partition(" ")
+    words = PERMISSION_WORDS.get(tool, f"for {tool or 'a tool'}")
+    return f"{words} ({target.strip()})" if detail and target.strip() else words
 
 
 @dataclass
@@ -67,6 +83,8 @@ class Session:
     turn_ts: float = 0.0  # when the current (or last) turn began
     topic: str = ""  # Codex: the name of the thread
     path: str = ""  # its transcript
+    asking: str = ""  # the call it waits for your permission for, as its plugin said: «PowerShell node --test»
+    asking_since: float = 0.0
 
 
 @dataclass
@@ -84,6 +102,7 @@ class _Track:
     turn_open: bool = False
     turn_start: float = 0.0
     pending: dict[str, str] = field(default_factory=dict)  # open tool calls: id → name
+    issued: dict[str, float] = field(default_factory=dict)  # open tool calls: id → when the agent made it
     asked: bool = False
     alive: bool = False  # it has your words or the agent's: a file with a title alone is not a session
     marked: bool = False  # its user lines say who wrote them («origin»): then only a human's are your prompts
@@ -127,12 +146,14 @@ def read_new(path: Path, size: int, track: _Track, first: bool, tail_bytes: int 
 
 class ClaudeWatcher:
     def __init__(self, root: Path, linked: Callable[[], set[str]] = set, skip: tuple[str, ...] = (),
-                 tail_bytes: int = TAIL_BYTES) -> None:
+                 tail_bytes: int = TAIL_BYTES, asks: Callable[[], dict[str, dict]] = dict) -> None:
         """``root`` — Claude Code's projects folder; ``linked`` — the ids of the sessions whose plugin is on the link
         (their tabs are open, however long they have been silent); ``skip`` — project folder names that are not
-        yours (the senior's own conversation)."""
+        yours (the senior's own conversation); ``asks`` — what the sessions' plugins said waits for your permission
+        (``Link.asks``): a transcript shows the call and not that it waits."""
         self.root = Path(root)
         self._linked = linked
+        self._asks = asks
         self._skip = tuple(name.lower() for name in skip)  # Claude Code writes the drive letter either way
         self._tail = tail_bytes
         self._tracks: dict[Path, _Track] = {}
@@ -143,6 +164,11 @@ class ClaudeWatcher:
         """The live sessions (newest first) and what happened since the last poll."""
         sessions: list[Session] = []
         events: list[Event] = []
+        try:
+            asks = dict(self._asks())
+        except Exception:  # noqa: BLE001 - the link's word is extra: without it the transcripts still tell the state
+            log.exception("the sessions' asks could not be read")
+            asks = {}
         for path, size in self._transcripts(now):
             track = self._tracks.get(path)
             first = track is None
@@ -154,7 +180,7 @@ class ClaudeWatcher:
                 _name_from_above(track, path, max(0, size - self._tail))
             if not track.session.title and track.whole and track.named:
                 track.session.title = track.named
-            track.session.state = _state(track, now)
+            track.session.state = _state(track, now, asks.get(path.stem))
             if track.alive:
                 sessions.append(track.session)
         sessions.sort(key=lambda s: s.last_ts, reverse=True)
@@ -242,6 +268,7 @@ def _claude_user(track: _Track, line: dict, ts: float) -> None:
         if isinstance(content, list) else []
     for block in results:
         track.pending.pop(block.get("tool_use_id"), None)
+        track.issued.pop(block.get("tool_use_id"), None)
     if results or line.get("toolUseResult") is not None or line.get("isMeta"):
         return
     if line.get("isCompactSummary") or line.get("isVisibleInTranscriptOnly"):
@@ -264,6 +291,7 @@ def _claude_user(track: _Track, line: dict, ts: float) -> None:
     session = track.session
     track.turn_open, track.turn_start, track.asked = True, ts or session.last_ts, False
     track.pending.clear()
+    track.issued.clear()
     session.last_prompt, session.last_text, session.steps = text[:PROMPT_CHARS], "", []
     session.turn_ts = track.turn_start
 
@@ -282,6 +310,7 @@ def _claude_assistant(track: _Track, line: dict, ts: float, announce: bool) -> l
             session.steps = (session.steps + [step[:120]])[-STEPS_KEPT:]
             if block.get("id"):
                 track.pending[block["id"]] = name
+                track.issued[block["id"]] = ts or session.last_ts
     events: list[Event] = []
     stop = message.get("stop_reason")
     if stop == "tool_use" and not track.turn_open:  # the tail began in the middle of a turn
@@ -294,6 +323,7 @@ def _claude_assistant(track: _Track, line: dict, ts: float, announce: bool) -> l
     if stop == "end_turn" and track.turn_open:
         track.turn_open = False
         track.pending.clear()
+        track.issued.clear()
         worked = (ts or session.last_ts) - track.turn_start
         if announce and _asks(session.last_text):
             events.append(Event("waiting", _snapshot(session, "waiting"), worked))
@@ -302,12 +332,32 @@ def _claude_assistant(track: _Track, line: dict, ts: float, announce: bool) -> l
     return events
 
 
-def _state(track: _Track, now: float) -> State:
-    if "AskUserQuestion" in track.pending.values():
+def _state(track: _Track, now: float, ask: dict | None = None) -> State:
+    track.session.asking, track.session.asking_since = _asking(track, ask)
+    if track.session.asking or "AskUserQuestion" in track.pending.values():
         return "waiting"
     if track.turn_open:
         return "working" if now - track.session.last_ts <= STALE_TURN_S else "idle"
     return "waiting" if _asks(track.session.last_text) else "idle"
+
+
+def _asking(track: _Track, ask: dict | None) -> tuple[str, float]:
+    """The call its plugin said waits for your permission, and since when — while the transcript holds no answer: a
+    call of that tool made before the ask is still open, or nothing was written since (the call's own line may land
+    after the plugin's word). A question in its dialog is not a permission: its transcript tells it."""
+    if not ask:
+        return "", 0.0
+    action = str(ask.get("action") or "").strip()
+    try:
+        at = float(ask.get("at") or 0.0)
+    except (TypeError, ValueError):
+        return "", 0.0
+    tool = action.split(" ")[0]
+    if not tool or tool in ASKING:
+        return "", 0.0
+    open_call = any(name == tool and track.issued.get(call, at) <= at + ASK_SLACK_S
+                    for call, name in track.pending.items())
+    return (action, at) if open_call or track.session.last_ts <= at else ("", 0.0)
 
 
 def _name_from_above(track: _Track, path: Path, end: int) -> None:
@@ -604,7 +654,16 @@ def _kept(text: str) -> str:
 
 
 def _asks(text: str) -> bool:
-    return text.rstrip().endswith("?")
+    """The answer ends by asking you: a question in its last paragraph, or in the one above the list it ends with.
+    An agent often asks, then explains — «**Do you want me to deploy?** I saw no deploy script…» (the video's run 2).
+    A «?» in code or in a link asks nothing."""
+    paragraphs = [p for p in PARAGRAPH.split(CODE.sub(" ", text).strip()) if p.strip()]
+    if not paragraphs:
+        return False
+    end = paragraphs[-1:]
+    if len(paragraphs) > 1 and all(LIST_LINE.match(line) for line in end[0].splitlines() if line.strip()):
+        end = paragraphs[-2:]
+    return any(QUESTION.search(p) for p in end)
 
 
 def _name(text: str) -> str:

@@ -46,6 +46,7 @@ NONCE_KEEP_S = 2 * SKEW_S + 10
 BRIDGE_WAIT_MAX_S = 30.0
 BRIDGE_ALIVE_S = 45.0
 BRIDGE_TABS = 300
+ACTION_CHARS = 200  # what a session asks permission for, as kept: the plugin sends a tool and its first 120 characters
 NONCE = re.compile(r"[0-9a-f]{32}")
 OFF_LINK = "the session is not on the link"
 NO_ANSWER = "the session did not answer"
@@ -150,6 +151,13 @@ class Link:
             taken, self._events = self._events, []
             return taken
 
+    def asks(self) -> dict[str, dict]:
+        """What each session on the link waits for your permission for, as its plugin said:
+        {session: {"action": «PowerShell node --test», "at": seconds since the epoch}}. Kept until its turn starts
+        anew or ends; whether it was answered meanwhile, the session's transcript tells (sessions.py)."""
+        with self._lock:
+            return {s: dict(about["asking"]) for s, about in self._about.items() if "asking" in about and self._alive(s)}
+
     def _alive(self, session: str) -> bool:
         seen = self._seen.get(session)
         patience = max(self._alive_s, 2 * self._paced.get(session, 0.0) + 5.0)
@@ -252,11 +260,15 @@ class Link:
                     self._lock.notify_all()
             elif path == "/link/event":
                 kind = body.get("kind")
+                if kind in ("turn_start", "turn_complete"):
+                    about.pop("asking", None)  # a turn that moved on waits for nothing it asked before
                 if kind == "turn_start":
                     about["running"] = body.get("turnId")
                 elif kind in ("turn_complete", "waiting", "dropped", "started"):
                     if kind == "turn_complete":
                         about["running"] = None
+                    if kind == "waiting":  # the time as the transcripts write theirs: since the epoch
+                        about["asking"] = {"action": str(body.get("action") or "")[:ACTION_CHARS], "at": time.time()}
                     self._events.append({**body, "session": session})
                 del self._events[:-200]
             return True
