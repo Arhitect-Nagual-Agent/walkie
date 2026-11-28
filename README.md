@@ -7,6 +7,15 @@
 Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Every Claude Code
 session — VS Code tabs and terminals — plus Codex in VS Code.
 
+<p align="center">
+  <img src="docs/media/walkie.gif" width="800" alt="A live run: «Hey Jarvis, how's it going?» — walkie sums up four real Claude Code sessions in one breath: API asks whether to deploy, docs asks to push, web waits for permission to run its tests.">
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/Arhitect-Nagual-Agent/walkie/releases/download/v0.1.0/walkie.mp4">▶ The one-minute video, with sound</a></b><br>
+  <sub>Four real Claude Code sessions and walkie's real replies, recorded live. The human voice is synthesized.</sub>
+</p>
+
 ```text
 You     Hey Jarvis, how's it going?
 walkie  Backend's still on the migration, twelve minutes in. Docs is done and wants to know if it should push.
