@@ -8,12 +8,13 @@ const path = require('path')
 
 class TabInputWebview { constructor(viewType) { this.viewType = viewType } }
 class TabInputText { constructor(fsPath) { this.uri = { fsPath } } }
+const ran = []
 const fakeVscode = {
   TabInputWebview, TabInputText,
   TabInputCustom: class {}, TabInputTextDiff: class {}, TabInputNotebook: class {}, TabInputTerminal: class {},
-  window: { tabGroups: { all: [] }, state: { focused: true } },
+  window: { tabGroups: { all: [], activeTabGroup: { viewColumn: 4 } }, state: { focused: true } },
   env: { sessionId: 'w-test' },
-  commands: { executeCommand: async () => undefined },
+  commands: { executeCommand: async (...args) => { ran.push(args); return undefined } },
 }
 const resolve = Module._resolveFilename
 Module._resolveFilename = function (request, ...rest) {
@@ -34,7 +35,10 @@ async function main() {
     isActive: true, isPinned: false, isPreview: false, isDirty: false }, { viewColumn: 1, isActive: true }, 0, 0)
   const fileTab = _forTests.describe({ input: new TabInputText('/work/a.py'), label: 'a.py', isActive: false,
     isPinned: true, isPreview: false, isDirty: true }, { viewColumn: 2, isActive: false }, 1, 3)
-  console.log(JSON.stringify({ body, signed, refusedUnknown, refusedBadId, claudeTab, fileTab,
+  ran.length = 0
+  await _forTests.run({ id: 'z', kind: 'claude_new', args: {} })
+  const claudeNew = ran.map((args) => args.map((a) => (a === undefined ? null : a)))
+  console.log(JSON.stringify({ body, signed, refusedUnknown, refusedBadId, claudeTab, fileTab, claudeNew,
     allowlist: Object.keys(_forTests.RUN).sort() }))
 }
 

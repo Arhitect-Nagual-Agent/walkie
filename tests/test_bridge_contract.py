@@ -35,6 +35,12 @@ def test_anything_off_the_allowlist_is_refused(bridge):
     assert bridge["allowlist"] == ["claude_last", "claude_new", "claude_open", "codex_open", "codex_sidebar", "show"]
 
 
+def test_a_new_session_opens_where_you_are(bridge):
+    # the video's VS Code run, 28.11: with four editor groups, «start a new session» put the tab into the first group,
+    # not the one in front of you
+    assert bridge["claudeNew"] == [["claude-vscode.editor.open", None, None, 4]]
+
+
 def test_tabs_are_described_as_walkie_reads_them(bridge):
     assert bridge["claudeTab"]["kind"] == "claude" and bridge["claudeTab"]["column"] == 1
     assert bridge["fileTab"] == {"group": 1, "column": 2, "index": 3, "label": "a.py", "kind": "file", "active": False,

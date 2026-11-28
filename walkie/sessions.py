@@ -49,6 +49,7 @@ PLUGIN = "walkie-link"  # the plugin puts your spoken task in as your own prompt
 CODEX_TITLE = "Codex"
 CODEX_INDEX = "session_index.jsonl"
 CODEX_NOT_YOURS = ("Guardian review",)  # threads Codex starts to review its own work
+CODEX_YOURS = ("user", "implement_todo")  # started by you: in its box, or by «Implement with Codex» on a TODO
 CODEX_META_BYTES = 2_000_000
 CODEX_RECENT_DAYS = 7
 PARAGRAPH = re.compile(r"\n\s*\n")
@@ -509,7 +510,8 @@ class CodexWatcher:
                 with path.open("rb") as f:
                     first = json.loads(f.readline(CODEX_META_BYTES))
                 payload = (first.get("payload") or {}) if first.get("type") == "session_meta" else {}
-                self._yours[path] = payload.get("thread_source", "user") == "user" and not payload.get("parent_thread_id")
+                self._yours[path] = (payload.get("thread_source", "user") in CODEX_YOURS
+                                     and not payload.get("parent_thread_id"))
                 if payload.get("id"):
                     self._ids[path] = str(payload["id"])
             except (OSError, ValueError, AttributeError):
@@ -679,8 +681,9 @@ def _asks(text: str) -> bool:
 
 
 def _name(text: str) -> str:
+    """A name from a prompt's first line: no sentence end, so «Write the notes needs your permission» reads right."""
     first = text.strip().splitlines()[0] if text.strip() else ""
-    return " ".join(first.split())[:NAME_CHARS].strip()
+    return " ".join(first.split())[:NAME_CHARS].strip().rstrip(".!?…;:,").strip()
 
 
 def _text(content) -> str:

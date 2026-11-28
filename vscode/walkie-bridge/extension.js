@@ -137,8 +137,9 @@ const RUN = {
     await vscode.commands.executeCommand('claude-vscode.editor.open', session, undefined, column)
     return done()
   },
-  claude_new: async () => {
-    await vscode.commands.executeCommand('claude-vscode.editor.open')
+  claude_new: async () => { // in the editor group in front of you, not wherever Claude Code's own tabs happen to be
+    await vscode.commands.executeCommand('claude-vscode.editor.open', undefined, undefined,
+      vscode.window.tabGroups.activeTabGroup?.viewColumn)
     return done()
   },
   claude_last: async () => { // the chat in front scrolled to its last message, the prompt box given the keys back

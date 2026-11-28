@@ -217,6 +217,12 @@ def test_the_seniors_own_folder_is_skipped(tmp_path):
     assert ClaudeWatcher(tmp_path, skip=("C--Users-me--walkie-senior",)).poll(T0)[0] == []
 
 
+def test_a_name_from_a_prompt_keeps_no_sentence_end(tmp_path):
+    # the video's VS Code run, 28.11: «Write the release notes for this week. needs your permission to run a command»
+    write(tmp_path / "p" / "n.jsonl", user("Write the release notes for this week.", T0), mtime=T0)
+    assert ClaudeWatcher(tmp_path).poll(T0)[0][0].title == "Write the release notes for this week"
+
+
 def test_an_untitled_session_is_named_by_its_first_prompt(tmp_path):
     write(tmp_path / "proj" / "n.jsonl", user("Refactor the payment module please\nmore", T0), mtime=T0)
     sessions, _ = ClaudeWatcher(tmp_path).poll(T0)
@@ -296,6 +302,15 @@ def test_codex_thread_is_followed_and_its_end_announced(tmp_path):
 def test_codex_reviewer_threads_are_not_yours(tmp_path):
     codex_rollout(tmp_path, THREAD, message("user", "review", T0), source="subagent")
     assert CodexWatcher(tmp_path).poll(T0 + 1)[0] == []
+
+
+def test_a_codex_thread_you_started_from_a_todo_is_yours(tmp_path):
+    # the video's VS Code run, 28.11: «Implement with Codex» on a TODO starts a thread marked «implement_todo» — your
+    # own, and walkie never followed it
+    codex_rollout(tmp_path, THREAD, event("task_started", T0), message("user", "bump the base image", T0 + 1),
+                  source="implement_todo", mtime=T0 + 1)
+    sessions, _ = CodexWatcher(tmp_path).poll(T0 + 2)
+    assert [(s.kind, s.state) for s in sessions] == [("codex", "working")]
 
 
 def test_watchers_combine_and_survive_a_broken_one(tmp_path):
