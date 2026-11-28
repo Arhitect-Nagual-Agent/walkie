@@ -1,0 +1,138 @@
+from walkie.brain import Action
+from walkie.hands import Hands, tab_for
+from walkie.link import OFF_BRIDGE, OFF_LINK
+from walkie.sessions import Session
+
+
+class FakeLink:
+    def __init__(self, tabs=(), linked=("s1",), bridge_ok=True):
+        self._tabs, self.linked, self.bridge_ok = list(tabs), list(linked), bridge_ok
+        self.sent, self.bridged = [], []
+
+    def send(self, session, kind, text="", args="", timeout=8.0):
+        self.sent.append((session, kind, text, args))
+        return (True, "started") if session in self.linked else (False, OFF_LINK)
+
+    def bridge(self, kind, args=None, timeout=8.0):
+        self.bridged.append((kind, args or {}))
+        if kind == "claude_new":
+            self.linked.append("new-1")
+        return (True, "", None) if self.bridge_ok else (False, OFF_BRIDGE, None)
+
+    def tabs(self):
+        return self._tabs
+
+    def sessions(self):
+        return {s: {} for s in self.linked}
+
+
+class FakeWatchers:
+    def __init__(self):
+        self.selected = []
+
+    def select(self, thread):
+        self.selected.append(thread)
+
+
+class FakeKeyboard:
+    def __init__(self, busy=""):
+        self.busy, self.typed = busy, []
+
+    def ready(self):
+        return self.busy
+
+    def type_and_send(self, text):
+        self.typed.append(text)
+        return ""
+
+
+CLAUDE = Session(id="s1", title="Fix the login bug in the auth service")
+CODEX = Session(id="x1", kind="codex", title="Codex")
+
+
+def hands(link=None, keyboard=None):
+    return Hands(link or FakeLink(), FakeWatchers(), keyboard, sleep=lambda s: None)
+
+
+def test_a_task_goes_through_the_plugin():
+    link = FakeLink()
+    said = hands(link).do(Action("send", "s1", "Login bug", "run the tests"), [CLAUDE])
+    assert said == "Sent to Login bug." and link.sent == [("s1", "task", "run the tests", "")]
+
+
+def test_a_session_without_the_plugin_is_explained():
+    said = hands(FakeLink(linked=())).do(Action("send", "s1", "Login bug", "x"), [CLAUDE])
+    assert "walkie-link plugin" in said
+
+
+def test_a_cut_tab_label_is_found_and_shown():
+    tabs = [{"label": "Fix the login bug in…", "kind": "claude"}, {"label": "README.md", "kind": "file"}]
+    assert tab_for(CLAUDE.title, tabs) == "Fix the login bug in…"
+    link = FakeLink(tabs=tabs)
+    assert hands(link).do(Action("show", "s1", "Login bug", "claude"), [CLAUDE]) == ""
+    assert link.bridged[0] == ("show", {"label": "Fix the login bug in…"})
+
+
+def test_two_tabs_alike_are_not_guessed_and_the_session_is_opened_by_id():
+    tabs = [{"label": "Fix the login bug in…", "kind": "claude"}, {"label": "Fix the login bug in…", "kind": "claude"}]
+    assert tab_for(CLAUDE.title, tabs) is None
+    link = FakeLink(tabs=tabs)
+    hands(link).do(Action("show", "s1", "Login bug", "claude"), [CLAUDE])
+    assert link.bridged == [("claude_open", {"session": "s1"})]
+
+
+def test_codex_is_typed_into_through_its_side_bar():
+    link, keyboard = FakeLink(), FakeKeyboard()
+    said = hands(link, keyboard).do(Action("send", "x1", "Codex", "write the changelog"), [CODEX])
+    assert said == "Sent to Codex." and keyboard.typed == ["write the changelog"]
+    assert link.bridged == [("codex_sidebar", {})]
+
+
+def test_codex_waits_for_your_hands_and_says_so():
+    said = hands(FakeLink(), FakeKeyboard(busy="you're typing — I didn't take the keyboard")).do(
+        Action("send", "x1", "Codex", "x"), [CODEX])
+    assert said == "you're typing — I didn't take the keyboard"
+
+
+def test_without_a_keyboard_codex_is_not_typed_into():
+    assert "can't type into Codex" in hands(FakeLink()).do(Action("send", "x1", "Codex", "x"), [CODEX])
+
+
+def test_a_codex_thread_opens_and_is_followed():
+    link, watchers = FakeLink(), FakeWatchers()
+    Hands(link, watchers).do(Action("show", "t9", "Codex: Price update", "codex-thread"), [])
+    assert link.bridged == [("codex_open", {"thread": "t9"})] and watchers.selected == ["t9"]
+
+
+def test_a_new_session_gets_its_task_once_its_plugin_checks_in():
+    link = FakeLink()
+    said = hands(link).do(Action("new", text="scaffold the CLI"), [])
+    assert said == "Started a new session with that." and link.sent == [("new-1", "task", "scaffold the CLI", "")]
+
+
+def test_a_session_that_merely_reconnects_is_not_taken_for_the_new_one():
+    class Reconnecting(FakeLink):
+        def bridge(self, kind, args=None, timeout=8.0):
+            self.bridged.append((kind, args or {}))
+            if kind == "claude_new":
+                self.linked.append("old-1")  # an old tab back on the link — it has a transcript
+            return True, "", None
+
+    link = Reconnecting(linked=())
+    clock = iter(range(0, 1000, 5))
+    said = Hands(link, FakeWatchers(), clock=lambda: next(clock), sleep=lambda s: None).do(
+        Action("new", text="scaffold the CLI"), [Session(id="old-1", title="Old")])
+    assert link.sent == [] and "wasn't sent" in said
+
+
+def test_no_bridge_is_explained():
+    said = hands(FakeLink(bridge_ok=False)).do(Action("show", "s1", "Login bug", "claude"), [CLAUDE])
+    assert "walkie-bridge extension" in said
+
+
+def test_a_stop_of_an_idle_session_is_said_plainly():
+    class Idle(FakeLink):
+        def send(self, session, kind, text="", args="", timeout=8.0):
+            return False, "no turn is running"
+
+    assert hands(Idle()).do(Action("stop", "s1", "Login bug"), [CLAUDE]) == "Login bug isn't running anything."

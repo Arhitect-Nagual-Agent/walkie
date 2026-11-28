@@ -1,0 +1,376 @@
+import threading
+import time
+
+import numpy as np
+import pytest
+
+import walkie.radio as radio_module
+from walkie.brain import Action, Decision
+from walkie.radio import NO_BRAIN, Radio, news_of, without_name
+from walkie.sessions import Event, Session
+
+WAKE = 7777  # a frame whose first sample is this is «Hey Jarvis»
+
+
+def silence() -> np.ndarray:
+    return np.zeros(1280, dtype=np.int16)
+
+
+def voice() -> np.ndarray:
+    return (3000 * np.sin(np.linspace(0, 200, 1280))).astype(np.int16)
+
+
+def wake_frame() -> np.ndarray:
+    frame = silence()
+    frame[0] = WAKE
+    return frame
+
+
+class FakeMic:
+    def __init__(self, *frames):
+        self.frames = list(frames)
+        self.lock = threading.Lock()
+
+    def feed(self, *frames):
+        with self.lock:
+            self.frames.extend(frames)
+
+    def read(self, timeout=1.0):
+        with self.lock:
+            if self.frames:
+                return self.frames.pop(0)
+        time.sleep(0.005)
+        return None
+
+    def drain(self):
+        pass
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+class FakeWake:
+    def feed(self, frame):
+        return 1.0 if frame[0] == WAKE else 0.0
+
+    def reset(self):
+        pass
+
+
+class FakeListener:
+    """Gives the next scripted phrase once it has been pushed a few frames. A phrase None is noise (no words ever
+    come); a phrase False is a recognition that fails."""
+
+    def __init__(self, phrases):
+        self.phrases, self.pushed, self.failed = phrases, 0, False
+
+    def __call__(self, keyterms):
+        self.pushed, self.failed = 0, False
+        return self
+
+    def heard(self):
+        return bool(self.phrases) and self.phrases[0] is not None
+
+    def open(self, timeout=5.0):
+        pass
+
+    def push(self, pcm):
+        self.pushed += 1
+
+    def result(self):
+        if self.pushed < 2 or not self.phrases or self.phrases[0] is None:
+            return None
+        phrase = self.phrases.pop(0)
+        if phrase is False:
+            self.failed = True
+            return ""
+        return phrase
+
+    def commit(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class FakeVoice:
+    tags = False
+
+    def __init__(self):
+        self.said = []
+
+    def speech(self, text):
+        self.said.append(text)
+        yield b"\x00\x00" * 160
+
+
+class FakeSpeaker:
+    def __init__(self, slow=0.0):
+        self.slow, self.cuts = slow, 0
+        self._cut = threading.Event()
+
+    def play(self, chunks):
+        self._cut.clear()
+        for _ in chunks:
+            pass
+        end = time.monotonic() + self.slow
+        while time.monotonic() < end:
+            if self._cut.is_set():
+                return False
+            time.sleep(0.01)
+        return True
+
+    def cut(self):
+        self.cuts += 1
+        self._cut.set()
+
+
+class FakeBrain:
+    def __init__(self, *decisions):
+        self.decisions, self.heard, self.remembered = list(decisions), [], []
+
+    def decide(self, words, view, called=False):
+        self.heard.append((words, called))
+        return self.decisions.pop(0) if self.decisions else Decision()
+
+    def remember(self, at, heard, said):
+        self.remembered.append((heard, said))
+
+    def note(self, at, news):
+        self.remembered.append(("", news))
+
+
+class FakeWatchers:
+    def __init__(self, sessions=(), events=()):
+        self.sessions, self.events = list(sessions), list(events)
+
+    def poll(self, now):
+        events, self.events = self.events, []
+        return self.sessions, events
+
+    def closed(self, now):
+        return []
+
+    def threads(self):
+        return []
+
+
+class FakeLink:
+    pace_s = 1.0
+
+    def events(self):
+        return []
+
+    def tabs(self):
+        return []
+
+
+class FakeHands:
+    def __init__(self):
+        self.done = []
+
+    def do(self, action, sessions):
+        self.done.append(action)
+        return f"Sent to {action.name}."
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(radio_module, "ACK_S", 0.15)
+    monkeypatch.setattr(radio_module, "FIRST_WAIT_S", 0.4)
+    monkeypatch.setattr(radio_module, "NEWS_LINE_S", 0.2)
+    monkeypatch.setattr(radio_module, "FILLER_S", 0.2)
+    monkeypatch.setattr(radio_module, "MAX_PHRASE_S", 0.5)
+    monkeypatch.setattr(radio_module, "RESULT_WAIT_S", 0.2)
+    monkeypatch.setattr(radio_module, "NO_WORDS_S", 0.3)
+
+
+def make(mic, phrases, *decisions, sessions=(), events=(), speaker=None):
+    parts = dict(mic=mic, speaker=speaker or FakeSpeaker(), wake=FakeWake(), listener=FakeListener(list(phrases)),
+                 voice=FakeVoice(), brain=FakeBrain(*decisions), watchers=FakeWatchers(sessions, events),
+                 link=FakeLink(), hands=FakeHands())
+    return Radio(**parts, open_line_s=0.3), parts
+
+
+def test_wake_word_then_a_question_is_answered_and_the_action_done():
+    mic = FakeMic(wake_frame(), voice(), voice(), silence())
+    decision = Decision(say="Backend is at it.", actions=[Action("send", "b1", "Backend", "add tests")])
+    radio, parts = make(mic, ["tell the backend to add tests"], decision)
+    radio.step()
+    assert parts["brain"].heard == [("tell the backend to add tests", True)]
+    assert parts["voice"].said == ["Backend is at it. Sent to Backend."]
+    assert [a.text for a in parts["hands"].done] == ["add tests"]
+
+
+def test_a_pause_after_the_wake_word_gets_yes():
+    mic = FakeMic(wake_frame(), *[silence()] * 3)
+    radio, parts = make(mic, ["how's it going"], Decision(say="All quiet."))
+    timer = threading.Timer(0.35, lambda: mic.feed(voice(), voice(), voice()))
+    timer.start()
+    radio.step()
+    timer.join()
+    assert parts["voice"].said[0] == "Yes?" and "All quiet." in parts["voice"].said
+
+
+def test_yes_to_send_that_is_done_without_the_model():
+    pending = Action("send", "b1", "Backend", "does it have tests")
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, ["does the backend have tests", "yes"],
+                        Decision(say="Send that to Backend?", confirm=pending))
+    radio.step()
+    assert len(parts["brain"].heard) == 1  # the «yes» never reached the model
+    assert parts["hands"].done == [pending]
+    assert parts["voice"].said == ["Send that to Backend?", "Sent to Backend."]
+
+
+def test_a_dictated_text_goes_to_the_session_verbatim():
+    waiting = Action("send", "d1", "Docs")
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, ["send something to docs", "push it to main, ты понял"],
+                        Decision(say="What should I tell Docs?", dictate=waiting))
+    radio.step()
+    assert [a.text for a in parts["hands"].done] == ["push it to main, ты понял"]
+
+
+def test_news_is_said_while_idle_and_remembered():
+    backend = Session(id="b1", title="Backend", last_text="All 42 tests pass. Coverage is 91%.")
+    mic = FakeMic(silence(), silence())
+    radio, parts = make(mic, [], events=[Event("done", backend, 400)])
+    radio.poll()
+    radio.step()
+    assert parts["voice"].said == ["Backend is done: All 42 tests pass."]
+    assert parts["brain"].remembered == [("", "Backend is done: All 42 tests pass.")]
+
+
+def test_a_brain_that_does_not_answer_is_said_so():
+    mic = FakeMic(wake_frame(), voice(), voice(), silence())
+    radio, parts = make(mic, ["hi"], Decision(ok=False))
+    radio.step()
+    assert parts["voice"].said == [NO_BRAIN]
+
+
+def test_talking_over_walkie_cuts_it_short():
+    speaker = FakeSpeaker(slow=2.0)
+    mic = FakeMic()
+    radio, parts = make(mic, [], speaker=speaker)
+    threading.Timer(0.1, lambda: mic.feed(*[voice()] * 6)).start()
+    started = time.monotonic()
+    assert radio.say("A long story about the backend.") is False
+    assert speaker.cuts == 1 and time.monotonic() - started < 1.5
+
+
+def test_two_replies_not_for_walkie_close_the_line():
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, ["(to someone else) pass the salt", "and the pepper", "third"], Decision(), Decision(),
+                        Decision(say="should not be reached"))
+    radio.step()
+    assert len(parts["brain"].heard) == 2 and parts["voice"].said == []
+
+
+def test_news_formats():
+    asks = Session(id="d", title="Docs", last_text="Written all pages. Push them to main?")
+    assert news_of(Event("waiting", asks, 30)) == "Docs is waiting for you: Push them to main?"
+    plain = Session(id="c", kind="codex", title="", last_text="")
+    assert news_of(Event("done", plain, 300)) == "Codex is done."
+
+
+def test_the_call_itself_is_not_part_of_your_words():
+    assert without_name("Hey, Jarvis. Tell the backend to run the tests.", "Jarvis") == "Tell the backend to run the tests."
+    assert without_name("jarvis how's it going", "Jarvis") == "How's it going"
+    assert without_name("Jarvis", "Jarvis") == "Jarvis"  # only the name: kept, the brain sees the call
+    assert without_name("Ask Jarvis later", "Jarvis") == "Ask Jarvis later"
+
+
+class FakeSenior:
+    def __init__(self):
+        self.asked = []
+
+    def ask(self, question, context, folders, done):
+        self.asked.append(question)
+        return ""
+
+
+def test_an_unanswered_send_that_dies_with_its_conversation():
+    pending = Action("send", "d1", "Docs", "does it have tests")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["does docs have tests", "Hey Jarvis, how is the backend doing?"],
+                        Decision(say="Send that to Docs?", confirm=pending), Decision(say="Busy."))
+    radio.step()  # the line closes without an answer
+    mic.feed(wake_frame(), voice(), voice())
+    radio.step()
+    assert parts["hands"].done == [] and [w for w, _ in parts["brain"].heard][-1] == "How is the backend doing?"
+
+
+def test_a_dictation_that_dies_with_its_conversation():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["send something to docs", "how is the backend doing"],
+                        Decision(say="What should I tell Docs?", dictate=Action("send", "d1", "Docs")),
+                        Decision(say="Busy."))
+    radio.step()
+    mic.feed(wake_frame(), voice(), voice())
+    radio.step()
+    assert parts["hands"].done == []
+
+
+@pytest.mark.parametrize("answer,sent", [
+    ("yes", True), ("yes please", True), ("да", True), ("давай, отправляй", True), ("sure, go ahead", True),
+    ("okay never mind", False), ("да нет, не надо", False), ("ok, no", False), ("sure, cancel that", False),
+    ("yes and tell docs too", False),
+])
+def test_yes_must_be_the_whole_answer(answer, sent):
+    pending = Action("send", "b1", "Backend", "add tests")
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, ["add tests to backend maybe", answer],
+                        Decision(say="Send that to Backend?", confirm=pending), Decision(say="Okay."))
+    radio.step()
+    assert (parts["hands"].done == [pending]) is sent
+
+
+def test_noise_without_words_closes_the_line_quietly():
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, ["how's it going", None], Decision(say="All quiet."))
+    started = time.monotonic()
+    radio.step()
+    assert parts["voice"].said == ["All quiet."] and time.monotonic() - started < 3
+
+
+def test_two_failed_recognitions_end_the_talk():
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, [False, False, "never reached"], Decision(say="should not be reached"))
+    radio.step()
+    assert parts["voice"].said == [radio_module.DEAF, radio_module.DEAF] and parts["brain"].heard == []
+
+
+def test_news_is_said_one_by_one_and_none_is_lost():
+    sessions = [Session(id=f"s{i}", title=f"Job {i}", last_text=f"Job {i} finished.") for i in range(4)]
+    mic = FakeMic(*[silence()] * 8)
+    radio, parts = make(mic, [], events=[Event("done", s, 400) for s in sessions])
+    radio.poll()
+    for _ in range(4):
+        radio.step()
+    assert parts["voice"].said == [f"Job {i} is done: Job {i} finished." for i in range(4)]
+
+
+def test_a_dropped_task_is_told():
+    class Dropping(FakeLink):
+        def events(self):
+            return [{"kind": "dropped", "session": "b1", "reason": "the turn was cancelled"}]
+
+    mic = FakeMic(silence(), silence())
+    radio, parts = make(mic, [], sessions=[Session(id="b1", title="Backend")])
+    radio.link = Dropping()
+    radio.poll()
+    radio.step()
+    assert parts["voice"].said == ["Backend didn't take your task: the turn was cancelled."]
+
+
+def test_a_confirmed_question_goes_to_the_senior():
+    pending = Action("senior", text="compare the sessions")
+    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    radio, parts = make(mic, ["compare the sessions", "yes"], Decision(say="Ask the senior?", confirm=pending))
+    radio.senior = FakeSenior()
+    radio.step()
+    assert radio.senior.asked == ["compare the sessions"]

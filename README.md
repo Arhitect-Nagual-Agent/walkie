@@ -1,0 +1,319 @@
+# walkie
+
+[![CI](https://github.com/Arhitect-Nagual-Agent/walkie/actions/workflows/ci.yml/badge.svg)](https://github.com/Arhitect-Nagual-Agent/walkie/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+**A walkie-talkie for your coding agents.** Put on a headset and walk away from the keyboard: walkie tells you when a
+Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Every Claude Code
+session — VS Code tabs and terminals — plus Codex in VS Code.
+
+```text
+You     Hey Jarvis, how's it going?
+walkie  Backend's still on the migration, twelve minutes in. Docs is done and wants to know if it should push.
+You     Tell docs to push.
+walkie  Sent to Docs.
+          …four minutes later, while you're making coffee…
+walkie  Backend is waiting for you: deploy now?
+You     Not yet. Ask the senior whether we need that new index at all.
+walkie  I asked the senior. I'll tell you when it answers.
+```
+
+## Why
+
+I run five or six Claude Code tabs and Codex at once. Claude Code already does the work — on my machine, on my
+servers. What kept me at the keyboard wasn't the code; it was checking which tab was done and which one was waiting
+for my "yes". Voice was the last thing tying me to the desk.
+
+So I built a radio. I put on a headset, lie on the couch and ask "Hey Jarvis, how's it going?" It tells me who's
+working, who's done and who's waiting, and puts my answer into the right tab. When a session finishes or asks
+something, it says so on its own.
+
+It answers to "Jarvis" because that's the wake word openWakeWord ships pretrained; the persona — dry, quick, a step
+ahead, no "sir" — is a prompt, rewrite it. It's a weekend project grown out of the radio I use every day. Expect rough
+edges; issues welcome.
+
+## What it does
+
+- **Hears you on your machine.** The wake word runs locally; audio goes to the cloud only while you talk to walkie.
+- **Knows all your sessions.** It reads the transcripts Claude Code and Codex already write: who's working and for
+  how long, what each one said last, which one asks you something. Nothing to set up per session.
+- **Tells you what needs you.** "Docs is waiting for you: push them to main?" "Backend is done: all 42 tests pass."
+  "API needs your permission for Bash." (Done is announced after turns longer than three minutes.)
+- **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
+  Claude Code plugin, not keystrokes; a busy session gets it after its current turn. If the text isn't your own
+  words, walkie reads it back first.
+- **Moves your editor.** Shows a session's tab, reopens a closed Claude Code session by name, opens a Codex thread —
+  through a VS Code extension that uses VS Code's own API.
+- **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
+- **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
+  Code session (Opus, read-only) that reads the project and the sessions' transcripts, then reports back.
+
+## How it's different
+
+If you want to dictate into one agent, voice mode and dictation tools do it well. walkie is for when five agents
+run at once and you want to know which one needs you.
+
+| | voice input (dictation, voice mode) | walkie |
+|---|---|---|
+| Who talks first | you | you — and walkie, when a session finishes or waits for you |
+| Which agents | the window in front of you | every Claude Code session (VS Code or terminal) + the Codex thread in VS Code |
+| How your words get in | typed or pasted into the focused box | a plugin inside each Claude Code session (Codex: typed, Windows, opt-in) |
+| What you hear | your agent's reply, read out | one line per session: who works, who's done, who waits |
+| Thinking | the agent you talk to | a fast model to talk, a read-only Claude Code session to think |
+
+## What you need
+
+| | What for | Notes |
+|---|---|---|
+| **ElevenLabs API key** | **Scribe** (speech-to-text, realtime) and **Eleven v4** (the voice). Just the API — no ElevenLabs agent, no Conversational AI. | Billed by ElevenLabs on your plan: recognition only while you talk to walkie, speech only for its replies. |
+| **Gemini API key** | The fast brain ([why Gemini](#why-gemini-flash-lite-when-i-pay-for-claude-and-chatgpt)), or any OpenAI-compatible endpoint. | The free tier works, but fails now and then (add a spare brain) and Google may use free-tier prompts — your sessions' digest — to improve its products. Use a paid key or a local model if that matters. |
+| **Claude Code** | The plugin that puts your words into sessions; the senior. | The `claude` CLI, found on PATH, at the native installer's place or inside the VS Code extension — or set `WALKIE_CLAUDE`. Tested with 2.1.332; the plugin uses Claude Code's hooks-module API, which is young. |
+| **VS Code** | Optional: switch tabs, reopen sessions, reach Codex. | Terminal-only Claude Code works without it. |
+| **A headset** | Recommended. With speakers, set `WALKIE_BARGE_IN=0`. | |
+| Python 3.10+ | | macOS ships 3.9: `brew install python@3.12`. |
+
+**Your voice, your choice:** pick any voice in the [ElevenLabs Voice Library](https://elevenlabs.io/app/voice-library)
+and put its id into `WALKIE_VOICE`.
+
+**Platforms:** used live on Windows. macOS and Linux run the test suite in CI on every push but haven't been used live
+yet — reports welcome.
+
+## Quick start
+
+**Let your agent do it.** Paste this into Claude Code or Codex:
+
+```text
+Install walkie for me from https://github.com/Arhitect-Nagual-Agent/walkie — follow its AGENTS.md.
+```
+
+**Or by hand** (macOS / Linux):
+
+```bash
+git clone https://github.com/Arhitect-Nagual-Agent/walkie && cd walkie
+python3 -m venv .venv && . .venv/bin/activate          # Linux: sudo apt install libportaudio2 first
+pip install -e .
+walkie setup      # wake-word models, the Claude Code plugin, the VS Code bridge, ~/.walkie/config.env
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/Arhitect-Nagual-Agent/walkie; cd walkie
+py -3 -m venv .venv; .venv\Scripts\Activate.ps1
+pip install -e .
+walkie setup
+```
+
+Put your two keys into `~/.walkie/config.env`, then:
+
+```bash
+walkie doctor          # keys, audio, models, Claude Code, the plugin, the bridge (--json for agents)
+walkie say "Hello"     # your voice and your speaker, in one go
+walkie status          # what walkie sees in your sessions right now — no keys, no audio
+walkie run             # "Hey Jarvis…"
+```
+
+Sessions you open after `walkie setup` load the plugin; restart the ones already open. On macOS, allow the
+microphone for your terminal app (System Settings → Privacy & Security → Microphone) — without it the mic is silent.
+
+Prefer Claude Code's own plugin manager? `walkie setup --no-plugin`, then in a Claude Code session:
+
+```text
+/plugin install walkie-link --marketplace Arhitect-Nagual-Agent/walkie
+```
+
+## How it works
+
+```text
+ headset ─▶ ears    wake word (local) ─▶ Scribe realtime (only while you talk)
+                                                │ your words
+            eyes    transcripts ─▶ digest ─▶  brain    Gemini Flash-Lite, ~1.5 s, answers only with tools
+                    ~/.claude/projects          │
+                    ~/.codex/sessions           ▼
+ headset ◀─ voice   Eleven v4 ◀─ what to say   hands ─ link on 127.0.0.1 ─┬─ plugin inside each Claude Code session
+                                                │                         ├─ VS Code bridge: tabs, sessions, threads
+                                                │                         └─ keyboard → Codex (Windows, opt-in)
+            senior  Claude Code, Opus, read-only ◀─ questions that take thought
+```
+
+~3,700 lines of Python, a 300-line VS Code extension and a 260-line Claude Code plugin — one evening's read. Each
+part is one file with one job:
+
+| File | Job |
+|---|---|
+| [`walkie/radio.py`](walkie/radio.py) | the loop: wake → listen → think → speak + act → open line; news when idle |
+| [`walkie/brain.py`](walkie/brain.py) | the digest, the tools, the decisions — and the checks held in code |
+| [`walkie/prompts/`](walkie/prompts) | `persona.md` (who it is — yours to rewrite), `rules.md`, `tags.md` |
+| [`walkie/sessions.py`](walkie/sessions.py) | the eyes: Claude Code and Codex transcripts → sessions and events |
+| [`walkie/link.py`](walkie/link.py) | the local server the plugin and the bridge talk to, signed both ways |
+| [`walkie/hands.py`](walkie/hands.py) | actions → plugin / bridge / keyboard, outcomes in plain words |
+| [`walkie/senior.py`](walkie/senior.py) | the senior Claude Code session |
+| [`walkie/llm.py`](walkie/llm.py) | Gemini and OpenAI-compatible models with forced tool calls |
+| [`walkie/stt.py`](walkie/stt.py), [`tts.py`](walkie/tts.py), [`wake.py`](walkie/wake.py), [`audio.py`](walkie/audio.py) | ears and voice |
+| [`walkie/keyboard.py`](walkie/keyboard.py) | typing into Codex, guarded |
+| [`plugin/walkie-link`](plugin/walkie-link) | the Claude Code plugin (a hooks module) |
+| [`vscode/walkie-bridge`](vscode/walkie-bridge) | the VS Code extension |
+
+The details — threads, the conversation, the wire, the transcripts — are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Why it's built this way
+
+**Two brains.** In a voice conversation a pause longer than two seconds feels broken. The brain you talk to is a small
+fast model with tools; anything that takes thought goes to the senior, a Claude Code session allowed to take a minute.
+
+### Why Gemini Flash-Lite when I pay for Claude and ChatGPT
+
+My own voice commands (28 phrases in Russian, the real prompt and tools, November 2026):
+
+| Brain | How it's called | Right | Median |
+|---|---|---|---|
+| **Gemini 3.5 Flash-Lite**, minimal thinking | API key | 27/28 | **1.4 s** |
+| Claude Haiku 5.5 | `claude -p` on the subscription | 28/28 | 3.5 s |
+| Claude Sonnet 5.5 | `claude -p` on the subscription | 26/28 | 5.8 s |
+
+On a smaller set, Codex (`codex exec` on the ChatGPT subscription) got every phrase right in 7–15 s, and the free
+OpenRouter and NVIDIA models 4–7 of 8 in 2.3–3.6 s. Haiku is as accurate and 2.5× slower — every call starts a
+process — and Sonnet 4×; and a subscription's limits are the ones your coding sessions live on. So the subscriptions
+do what they're best at: the senior is Claude Code on Opus. Reproduce it on your models with
+[`tools/eval_brain.py`](tools/eval_brain.py) (16 English commands over invented sessions): Gemini 3.5 Flash-Lite, 32 of
+32 over two rounds, median 0.92 s. Haiku through an API key isn't measured yet — it's one provider class away.
+
+**Checks live in code, not in the prompt.** A small model forgets a rule; code doesn't. They are keyword checks
+(English and Russian), not understanding, so each one fails closed — when in doubt, walkie asks:
+
+- A task goes out only when your words ask to pass something on — not "tell me…", not "don't tell…", not a question.
+  Otherwise: "Send that to Backend?" And when the text the model wrote isn't your own words, walkie reads it back.
+- A new session needs "new/start" in your words, the senior needs "senior", a stop needs "stop", a slash command its
+  own name; "/clear" always asks first.
+- Whatever agents wrote — transcripts, tab names, walkie's own news — reaches the model framed as data. After it
+  reads a session, the model may only talk.
+
+**Examples beat prohibitions.** A "don't repeat yourself" line in the prompt changed nothing (5 of 5 still repeated)
+and made the model open tabs nobody asked for (3 of 5). An example — "My bad. I can hear you now, say it again" — took
+invented "I fixed it" claims from one in two to zero in eight. And a small model makes one call per phrase, picked by
+the verb, so "show it and tell me what's there" got its own tool.
+
+**Everything on the wire is signed, both ways.** The plugin and the bridge sign each request with an HMAC of a token
+that never leaves your disk, and take an answer only with walkie's own signature on it; the port is bound
+exclusively. A program that grabs the port gets nothing and can't steer your sessions or your editor. The plugin asks
+"anything for me?" and never holds the request open — that would hold Claude Code itself (a prompt typed behind a
+running turn started up to 20 s late when it did).
+
+**The senior can only read.** `--tools Read,Grep,Glob`, no shell, no web, no edits; the question goes in on stdin,
+never on a command line; it never gets your home folder; key and credential files are on a denylist.
+
+**Keystrokes are the last resort.** Only for Codex, whose chat box takes no input from outside; only on Windows; only
+when you turn it on (`WALKIE_CODEX_TYPING=1`) — walkie can't check where the focus is inside VS Code. It waits for your
+hands to leave the keyboard, and stops if VS Code leaves the front or you start typing.
+
+## Configuration
+
+Everything is in `~/.walkie/config.env` — [the annotated example](walkie/config.env.example) lists every setting:
+
+| Setting | Default | |
+|---|---|---|
+| `WALKIE_VOICE` | `onwK4e9ZLuTAKqWW03F9` (Daniel) | any ElevenLabs voice id |
+| `WALKIE_NAME` | `Jarvis` | what it calls itself |
+| `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto |
+| `WALKIE_WAKE_MODEL` / `_THRESHOLD` | `hey_jarvis_v0.1` / `0.5` | your own openWakeWord model; lower hears you more easily |
+| `WALKIE_LLM_URL` / `_MODEL` / `_KEY` | — | any OpenAI-compatible brain |
+| `WALKIE_SPARE_URL` / `_MODEL` / `_KEY` | — | a spare brain, asked when the first is slow or fails |
+| `WALKIE_SENIOR` / `_MODEL` / `_DIRS` | on / `opus` / — | the senior, and extra folders it may read |
+| `WALKIE_WATCH` | `claude,codex` | which agents to follow |
+| `WALKIE_CODEX_TYPING` | off | type into Codex (Windows) |
+| `WALKIE_BARGE_IN` | on | talk over walkie to cut it short |
+| `WALKIE_OPEN_LINE_S` | `12` | follow-ups without the wake word |
+
+**Make it yours:** write `~/.walkie/persona.md` — who the assistant is, how it talks, how much it jokes. Start from
+[`walkie/prompts/persona.md`](walkie/prompts/persona.md); `{name}` becomes `WALKIE_NAME`. The rules about tools and
+safety stay in [`rules.md`](walkie/prompts/rules.md).
+
+## Hack it
+
+walkie is meant to be forked. Each part sits behind a tiny interface:
+
+| To swap | Write | Then |
+|---|---|---|
+| speech-to-text (Deepgram, local Whisper…) | a class with `open/push/result/heard/commit/close` and `failed` | a line in `stt.make_listener` |
+| the voice (OpenAI TTS, Piper…) | `speech(text) -> Iterator[bytes]` (16 kHz PCM) and `tags` | a line in `tts.make_voice` |
+| the brain | `name` and `call(system, turns, tools, timeout) -> Reply` | a line in `llm.make_models` |
+| the wake word | train with [openWakeWord](https://github.com/dscripka/openWakeWord) | `~/.walkie/models/<name>.onnx` + `WALKIE_WAKE_MODEL` |
+| another agent (watch only) | a watcher with `poll(now) -> (sessions, events)` | add it in `__main__.make_watchers`; to talk to it, a route in `hands.Hands.send` |
+| typing on macOS / Linux | `Keyboard` (`ready`, `type_and_send`) | return it from `keyboard.make_keyboard` |
+| your language | `brain.ASKS`, `brain.COMMANDS_ASKED`, `radio.YES` / `CANCEL`, the greetings in `radio.without_name` | — |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security and privacy
+
+What leaves your machine:
+
+- **To ElevenLabs:** your speech, from the moment you start talking to walkie until the phrase ends; up to twenty
+  short session names as recognition hints; and what walkie says — which quotes your agents' answers.
+- **To your brain's provider:** the digest (what each session was asked and said last, tab names) and what walkie
+  reads on your request.
+- **Nothing else.** The wake word, the transcripts, the token and the senior's notes stay on your disk.
+
+On your machine: the link listens on `127.0.0.1` only, bound exclusively; every request and answer is signed with a
+token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux) that never goes on the wire. The
+plugin never types — it hands Claude Code your prompt. The senior reads only your live sessions' folders and
+transcripts, never your home folder, with a denylist of key-file names (`.env`, `*.pem`, `.ssh/`,
+`.credentials.json`, `auth.json`, …).
+
+## Limitations
+
+- **Codex:** walkie follows the thread in its side bar, not every Codex thread at once; typing into it is Windows-only
+  and opt-in.
+- **Live on Windows only so far**; macOS and Linux pass the tests in CI.
+- **The wake word** is the stock English "Hey Jarvis" model; with a strong accent, train your own. Its pretrained
+  models are non-commercial (CC BY-NC-SA 4.0) — for use at work, train your own.
+- **In an open conversation** walkie sometimes answers words that weren't for it (1 of 5 in my test); two such phrases
+  in a row close the line.
+- **One VS Code window** is steered at a time: the one you used last. VS Code Insiders isn't found for Codex typing.
+
+## FAQ
+
+**Terminal only, no VS Code?** Yes: sending, stopping, commands, news and the senior work through the plugin; you just
+can't switch tabs by voice.
+**Cursor, Windsurf, other agents?** walkie reads Claude Code and Codex transcripts. Another agent is a watcher class.
+**Fully local?** Swap the speech-to-text, the voice and the brain for local ones (see Hack it); the wake word already is.
+**Bluetooth headset sounds like a phone call?** While the microphone is open, most headsets switch to their call
+profile. A wired or USB headset avoids it.
+**What if Claude Code changes its plugin API?** Then the plugin needs an update; `claude plugin validate
+plugin/walkie-link` shows what it hooks and calls.
+
+## Troubleshooting
+
+`walkie doctor` names what's missing. The usual ones: no `claude` found (set `WALKIE_CLAUDE`); the plugin not loaded
+(restart the session); the bridge missing (`walkie setup`, or install `~/.walkie/walkie-bridge-*.vsix` from VS Code's
+Extensions view); the port taken (another walkie is running, or set `WALKIE_PORT` for walkie, Claude Code and VS Code
+alike — walkie writes the port it uses to `~/.walkie/link.port`); a silent microphone on macOS (the permission above).
+
+## Uninstall
+
+`walkie setup --remove` takes the plugin out of Claude Code's settings (backed up first) and the bridge out of VS
+Code. Then delete `~/.walkie` (models, token, keys, the senior's notes) and the clone.
+
+## Authors
+
+- **Konstantin_Arhitect** — the idea, the product calls, and a week of "this is wrong, redo it" by voice from the
+  couch. [@LasVegas_Greed](https://x.com/LasVegas_Greed) on X · [GitHub](https://github.com/Arhitect-Nagual-Agent)
+- **Claude Opus 5.5** (Anthropic) — wrote walkie, in Claude Code, by being talked to.
+- **Claude Fable 5.2** (Anthropic) — audited the radio walkie grew out of and laid out the plan it was rebuilt by.
+- **Laziness** — the engine of progress. None of this exists if getting up from the couch were easy.
+
+## Related
+
+- [Eternal Nagual](https://github.com/Arhitect-Nagual-Agent/Eternal-Nagual) — an autonomous agent by the same author.
+
+## Credits
+
+The wake word runs [openWakeWord](https://github.com/dscripka/openWakeWord)'s models (downloaded, not bundled). Speech
+by [ElevenLabs](https://elevenlabs.io).
+
+walkie is not affiliated with Anthropic, OpenAI, Google, Microsoft, ElevenLabs or Marvel. Claude and Claude Code are
+trademarks of Anthropic; Codex of OpenAI; VS Code of Microsoft; J.A.R.V.I.S. is a Marvel character.
+
+## License
+
+MIT © 2026 Konstantin_Arhitect

@@ -1,0 +1,194 @@
+import json
+import os
+import time
+from pathlib import Path
+
+from walkie.sessions import ClaudeWatcher, CodexWatcher, Watchers
+
+T0 = 1_800_000_000.0
+
+
+def iso(ts: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ts)) + ".000Z"
+
+
+def write(path: Path, *lines: dict, mtime: float | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+
+
+def user(text: str, ts: float, **extra) -> dict:
+    return {"type": "user", "timestamp": iso(ts), "cwd": "/work/app", "message": {"role": "user", "content": text},
+            **extra}
+
+
+def assistant(ts: float, text: str = "", tools: tuple[str, ...] = (), stop: str = "end_turn") -> dict:
+    content = [{"type": "text", "text": text}] if text else []
+    content += [{"type": "tool_use", "id": f"t{i}{ts}", "name": name, "input": {}} for i, name in enumerate(tools)]
+    return {"type": "assistant", "timestamp": iso(ts), "message": {"content": content, "stop_reason": stop}}
+
+
+def test_a_session_is_working_then_done_and_a_long_turn_is_announced(tmp_path):
+    transcript = tmp_path / "proj" / "s1.jsonl"
+    write(transcript, {"type": "ai-title", "aiTitle": "Fix the login bug"}, user("old task", T0 - 600),
+          assistant(T0 - 590, "done before"), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    sessions, events = watcher.poll(T0)
+    assert [s.title for s in sessions] == ["Fix the login bug"]
+    assert events == []  # the first look is silent
+
+    write(transcript, user("make the tests pass", T0 + 10), assistant(T0 + 20, tools=("Bash",), stop="tool_use"),
+          mtime=T0 + 20)
+    sessions, events = watcher.poll(T0 + 21)
+    assert sessions[0].state == "working" and sessions[0].steps == ["Bash"] and events == []
+
+    write(transcript, assistant(T0 + 400, "All 42 tests pass."), mtime=T0 + 400)
+    sessions, events = watcher.poll(T0 + 401)
+    assert sessions[0].state == "idle"
+    assert [(e.kind, round(e.worked_s)) for e in events] == [("done", 390)]
+    assert sessions[0].last_text == "All 42 tests pass."
+
+
+def test_a_question_at_the_end_of_an_answer_waits_for_you(tmp_path):
+    transcript = tmp_path / "proj" / "s2.jsonl"
+    write(transcript, user("deploy?", T0), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    watcher.poll(T0)
+    write(transcript, assistant(T0 + 5, "The build is green. Deploy to production?"), mtime=T0 + 5)
+    sessions, events = watcher.poll(T0 + 6)
+    assert sessions[0].state == "waiting"
+    assert [e.kind for e in events] == ["waiting"]  # a short turn that asks is still worth saying
+
+
+def test_ask_user_question_tool_waits_while_open(tmp_path):
+    transcript = tmp_path / "proj" / "s3.jsonl"
+    write(transcript, user("pick a db", T0), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    watcher.poll(T0)
+    write(transcript, assistant(T0 + 3, tools=("AskUserQuestion",), stop="tool_use"), mtime=T0 + 3)
+    sessions, events = watcher.poll(T0 + 4)
+    assert sessions[0].state == "waiting" and [e.kind for e in events] == ["waiting"]
+
+
+def test_only_your_words_open_a_turn_not_tool_results_or_hooks(tmp_path):
+    transcript = tmp_path / "proj" / "s4.jsonl"
+    human = {"kind": "human"}
+    hook = {"kind": "hook"}
+    write(transcript, user("real prompt", T0, origin=human), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    watcher.poll(T0)
+    write(transcript, assistant(T0 + 1, "ok"), user("hook says hi", T0 + 2, origin=hook),
+          user("spoken task", T0 + 3, origin={"kind": "plugin", "name": "walkie-link", "asUser": True}),
+          mtime=T0 + 3)
+    sessions, _ = watcher.poll(T0 + 4)
+    assert sessions[0].last_prompt == "spoken task" and sessions[0].state == "working"
+
+
+def test_a_half_written_line_waits_for_the_next_look(tmp_path):
+    transcript = tmp_path / "proj" / "s5.jsonl"
+    write(transcript, user("go", T0), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    watcher.poll(T0)
+    line = json.dumps(assistant(T0 + 400, "Finished."))
+    with transcript.open("a", encoding="utf-8") as f:
+        f.write(line[:20])
+    os.utime(transcript, (T0 + 400, T0 + 400))
+    _, events = watcher.poll(T0 + 400)
+    assert events == []
+    with transcript.open("a", encoding="utf-8") as f:
+        f.write(line[20:] + "\n")
+    os.utime(transcript, (T0 + 401, T0 + 401))
+    _, events = watcher.poll(T0 + 401)
+    assert [e.kind for e in events] == ["done"]
+
+
+def test_old_transcripts_are_not_live_unless_their_plugin_is_linked(tmp_path):
+    old = tmp_path / "proj" / "old.jsonl"
+    write(old, user("ancient", T0 - 10 * 3600), assistant(T0 - 10 * 3600 + 5, "ok"), mtime=T0 - 10 * 3600)
+    assert ClaudeWatcher(tmp_path).poll(T0)[0] == []
+    linked = ClaudeWatcher(tmp_path, linked=lambda: {"old"})
+    assert [s.id for s in linked.poll(T0)[0]] == ["old"]
+
+
+def test_the_seniors_own_folder_is_skipped(tmp_path):
+    write(tmp_path / "C--Users-me--walkie-senior" / "x.jsonl", user("q", T0), mtime=T0)
+    assert ClaudeWatcher(tmp_path, skip=("C--Users-me--walkie-senior",)).poll(T0)[0] == []
+
+
+def test_an_untitled_session_is_named_by_its_first_prompt(tmp_path):
+    write(tmp_path / "proj" / "n.jsonl", user("Refactor the payment module please\nmore", T0), mtime=T0)
+    sessions, _ = ClaudeWatcher(tmp_path).poll(T0)
+    assert sessions[0].title == "Refactor the payment module please"
+
+
+def test_a_session_knows_its_transcript(tmp_path):
+    transcript = tmp_path / "proj" / "p.jsonl"
+    write(transcript, user("a", T0), mtime=T0)
+    assert ClaudeWatcher(tmp_path).poll(T0)[0][0].path == str(transcript)
+
+
+def test_codex_looks_only_at_recent_days_but_finds_any_thread_by_id(tmp_path):
+    old = tmp_path / "sessions" / "2020" / "01" / "01" / f"rollout-2020-01-01T10-00-00-{THREAD}.jsonl"
+    write(old, {"type": "session_meta", "payload": {"id": THREAD, "thread_source": "user"}},
+          message("user", "old work", T0 - 10), mtime=T0 - 10)
+    watcher = CodexWatcher(tmp_path, fresh_s=10**10)
+    assert watcher.poll(T0)[0] == []  # not in the last days' folders: not looked at every second
+    assert watcher.select(THREAD) and watcher.poll(T0)[0][0].id == THREAD
+
+
+def codex_rollout(home: Path, thread: str, *lines: dict, source: str = "user", mtime: float = T0) -> Path:
+    path = home / "sessions" / "2026" / "11" / "28" / f"rollout-2026-11-28T10-00-00-{thread}.jsonl"
+    if not path.exists():
+        write(path, {"type": "session_meta", "timestamp": iso(T0 - 100),
+                     "payload": {"id": thread, "cwd": "/work/app", "thread_source": source}})
+    write(path, *lines, mtime=mtime)
+    return path
+
+
+def event(kind: str, ts: float, **payload) -> dict:
+    return {"type": "event_msg", "timestamp": iso(ts), "payload": {"type": kind, **payload}}
+
+
+def message(role: str, text: str, ts: float) -> dict:
+    kind = "input_text" if role == "user" else "output_text"
+    return {"type": "response_item", "timestamp": iso(ts),
+            "payload": {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}}
+
+
+THREAD = "019a1b2c-3d4e-5f60-7a8b-9c0d1e2f3a4b"
+
+
+def test_codex_thread_is_followed_and_its_end_announced(tmp_path):
+    codex_rollout(tmp_path, THREAD, event("task_started", T0), message("user", "write the docs", T0 + 1), mtime=T0 + 1)
+    write(tmp_path / "session_index.jsonl", {"id": THREAD, "thread_name": "Docs pass", "updated_at": iso(T0)})
+    watcher = CodexWatcher(tmp_path)
+    sessions, events = watcher.poll(T0 + 2)
+    assert sessions[0].kind == "codex" and sessions[0].title == "Codex" and sessions[0].topic == "Docs pass"
+    assert sessions[0].state == "working" and events == []
+    codex_rollout(tmp_path, THREAD, event("task_complete", T0 + 300, duration_ms=299_000,
+                                          last_agent_message="Docs written. Commit them?"), mtime=T0 + 300)
+    sessions, events = watcher.poll(T0 + 301)
+    assert sessions[0].state == "waiting" and [e.kind for e in events] == ["waiting"]
+    assert watcher.threads() == [(THREAD, "Docs pass")]
+
+
+def test_codex_reviewer_threads_are_not_yours(tmp_path):
+    codex_rollout(tmp_path, THREAD, message("user", "review", T0), source="subagent")
+    assert CodexWatcher(tmp_path).poll(T0 + 1)[0] == []
+
+
+def test_watchers_combine_and_survive_a_broken_one(tmp_path):
+    write(tmp_path / "claude" / "p" / "a.jsonl", user("hi", T0), mtime=T0)
+
+    class Broken:
+        def poll(self, now):
+            raise RuntimeError("boom")
+
+    combined = Watchers(ClaudeWatcher(tmp_path / "claude"), Broken())
+    sessions, _ = combined.poll(T0)
+    assert [s.id for s in sessions] == ["a"]
+    assert combined.threads() == []  # no watcher has it: nothing, no error

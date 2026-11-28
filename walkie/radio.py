@@ -1,0 +1,406 @@
+"""The radio: the loop that ties the ears, the brain, the voice and the hands together.
+
+    idle ──«Hey Jarvis»──▶ listen ──▶ think ──▶ speak + act ──▶ open line (no wake word needed) ──┐
+     ▲                                                                                            │
+     └───────────────────────────────── silence ◀────────────────────────────────────────────────┘
+
+While idle, walkie says on its own what changed in your sessions — «Backend is done», «Docs is waiting for you» —
+one piece of news at a time, and leaves the line open a few seconds for your answer. You can talk over it: it stops
+and listens.
+
+Audio goes to the cloud only while you are talking to walkie: the wake word is heard on your machine, and a phrase
+is streamed to the speech recognition from the moment your voice rises above the room's noise — and closed again
+within seconds when no words come (a cough, a keyboard).
+
+A question walkie asked you («Send that to Docs?», «What should I tell Docs?») lives only in its own conversation:
+once the line closes, it is gone, and the next «Hey Jarvis…» starts fresh.
+"""
+from __future__ import annotations
+
+import collections
+import logging
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+from walkie.audio import rms
+from walkie.brain import Action, Decision, View, digest, for_speech, names_of
+from walkie.sessions import Event, Session
+
+log = logging.getLogger("walkie")
+
+POLL_S = 1.0  # the sessions are looked at this often
+ACK_S = 0.8  # after the wake word, this much silence and walkie says «Yes?»
+FIRST_WAIT_S = 8.0  # …then waits this long for your words
+OPEN_LINE_S = 12.0  # after an answer, you may go on without the wake word for this long
+NEWS_LINE_S = 8.0  # …and this long after news
+NO_WORDS_S = 3.0  # the recognition heard no words in this long: it was noise — closed, nothing said
+MAX_PHRASE_S = 60.0
+RESULT_WAIT_S = 4.0  # after you stop, the recognition's text comes within this
+FILLER_S = 2.5  # thinking longer than this, walkie says it is on it
+MAX_SAY_S = 120.0  # no phrase plays longer: a stuck audio device must not hang the radio
+CONFIRM_S = 60.0
+NEWS_MAX_AGE_S = 600.0
+PREROLL_FRAMES = 8  # 0.64 s before your voice rose are sent too — the start of the first word
+SPEECH_FRAMES = 2  # frames above the threshold in a row that make speech
+BARGE_FRAMES = 4  # …and that cut walkie short while it speaks
+MIN_SPEECH_RMS = 400.0
+NOISE_FACTOR = 3.0
+IDLE_PACE_S, TALK_PACE_S = 5.0, 1.0  # how often the Claude Code plugins ask for work
+# «yes» is the whole answer — yes-words and polite words only: «okay never mind», «да нет, не надо» are no «yes»
+_YES_WORD = r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|send it|go ahead|go|да|ага|угу|давай|отправляй|отправь|конечно)"
+_POLITE = r"(?:please|thanks|thank you|now|пожалуйста|спасибо|сейчас)"
+YES = re.compile(rf"^\W*{_YES_WORD}(?:\W+(?:{_YES_WORD}|{_POLITE}))*\W*$", re.I)
+CANCEL = re.compile(r"^\W*(?:no|nope|cancel|never ?mind|forget it|нет|отмена|не надо|забей)\b", re.I)
+SENTENCE = re.compile(r"[^.!?]*[.!?]")
+ACK, FILLER = "Yes?", "One sec."
+NO_BRAIN = "My brain isn't answering right now, so I did nothing."
+DEAF = "I couldn't hear that — the speech recognition failed. Say it again?"
+
+
+class Radio:
+    def __init__(self, *, mic, speaker, wake, listener, voice, brain, watchers, link, hands, senior=None,
+                 name: str = "Jarvis", wake_threshold: float = 0.5, barge_in: bool = True,
+                 open_line_s: float = OPEN_LINE_S, ack: str = ACK, filler: str = FILLER,
+                 senior_dirs: tuple = (), clock=time.time) -> None:
+        """``listener(keyterms)`` makes a fresh speech-to-text for one phrase; the rest are walkie's parts."""
+        self.mic, self.speaker, self.wake, self.listener, self.voice = mic, speaker, wake, listener, voice
+        self.brain, self.watchers, self.link, self.hands, self.senior = brain, watchers, link, hands, senior
+        self.name, self.threshold, self.barge_in, self.clock = name, wake_threshold, barge_in, clock
+        self.open_line_s, self.ack, self.filler = open_line_s, ack, filler
+        self.senior_dirs = tuple(Path(p) for p in senior_dirs)
+        self.sessions: list[Session] = []
+        self._closed: list[Session] = []
+        self._threads: list[tuple[str, str]] = []
+        self._news: collections.deque[tuple[float, str]] = collections.deque()
+        self._news_lock = threading.Lock()
+        self._pending: tuple[Action, float] | None = None
+        self._dictating: tuple[Action, float] | None = None
+        self._floor = collections.deque(maxlen=125)  # 10 s of the room's loudness
+        self._recent = collections.deque(maxlen=PREROLL_FRAMES)
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="think")
+        self._stop = threading.Event()
+
+    # --- the loops ---
+
+    def run(self) -> None:
+        threading.Thread(target=self._watch, name="watch", daemon=True).start()
+        self.link.pace_s = IDLE_PACE_S
+        self.mic.start()
+        try:
+            while not self._stop.is_set():
+                self.step()
+        finally:
+            self.mic.stop()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def step(self) -> None:
+        """One idle moment: a frame for the wake word, or news to say."""
+        frame = self.mic.read(0.5)
+        if frame is not None:
+            self._hear(frame)
+            if self.wake.feed(frame) >= self.threshold:
+                log.info("wake word")
+                self.wake.reset()
+                self.conversation()
+                return
+        if self._news and not self._speaking_now():
+            self._say_news()
+
+    def _watch(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.poll()
+            except Exception:  # noqa: BLE001 - the eyes must not die of one bad file
+                log.exception("watching the sessions failed")
+            self._stop.wait(POLL_S)
+
+    def poll(self) -> None:
+        """The sessions, what changed in them, and what their plugins reported — read here, off the main thread."""
+        now = self.clock()
+        sessions, events = self.watchers.poll(now)
+        self.sessions = sessions
+        self._closed = list(self.watchers.closed(now))
+        self._threads = list(self.watchers.threads())
+        for event in events:
+            self._tell(news_of(event))
+        for event in self.link.events():
+            session = next((s for s in sessions if s.id == event.get("session")), None)
+            title = session.title if session and session.title else "A session"
+            if event.get("kind") == "waiting":
+                what = str(event.get("action") or "a tool").split(" ")[0]
+                self._tell(f"{title} needs your permission for {what}.")
+            elif event.get("kind") == "dropped":  # «Queued» was said; it never started — say so
+                reason = str(event.get("reason") or "no reason given").rstrip(".")
+                self._tell(f"{title} didn't take your task: {reason}.")
+
+    # --- a conversation ---
+
+    def conversation(self, called: bool = True, wait_s: float = FIRST_WAIT_S, ack: bool = True) -> None:
+        """Your phrases until you are done: the first within ``wait_s`` (with «Yes?» if you pause after the wake
+        word), the next ones without the wake word while the line is open."""
+        self.link.pace_s = TALK_PACE_S
+        try:
+            words = self.listen(wait_s, ack=ack)
+            silent = deaf = 0
+            while words is not None and not self._stop.is_set():
+                if words == "":
+                    deaf += 1
+                    self.say(DEAF)
+                    if deaf >= 2:  # the recognition keeps failing: don't loop on it
+                        break
+                else:
+                    deaf = 0
+                    end, quiet = self.respond(words, called)
+                    if end:
+                        break
+                    silent = silent + 1 if quiet else 0
+                    if silent >= 2:  # twice in a row the words were not for walkie
+                        break
+                called = False
+                words = self.listen(self.open_line_s, ack=False)
+        finally:
+            self._pending = self._dictating = None  # a question lives only in its own conversation
+            self.link.pace_s = IDLE_PACE_S
+            self.mic.drain()
+            self.wake.reset()
+
+    def respond(self, words: str, called: bool) -> tuple[bool, bool]:
+        """Answers one phrase. Returns (the conversation ends, walkie stayed silent)."""
+        now = self.clock()
+        words = without_name(words, self.name)
+        forced = self._forced(words, now)
+        if forced is not None:
+            self.brain.remember(now, words, forced)
+            if forced:
+                self.say(forced)
+            return False, False
+        decision = self.think(words, called)
+        said, end = self.act(decision)
+        self.brain.remember(now, words, said)
+        if said:
+            self.say(said)
+        return end, not said and not decision.actions
+
+    def _forced(self, words: str, now: float) -> str | None:
+        """Your answer to walkie's own question, done without asking the model: the text dictated for X, or a plain
+        «yes» to «Send that to X?». Anything else drops the question and goes to the model."""
+        if self._dictating is not None:
+            action, at = self._dictating
+            self._dictating = None
+            if now - at <= CONFIRM_S:
+                return "Okay, dropped." if CANCEL.match(words) else self.hands.do(replace(action, text=words),
+                                                                                    self.sessions)
+        if self._pending is not None:
+            action, at = self._pending
+            self._pending = None
+            if now - at <= CONFIRM_S and YES.match(words):
+                return self._do(action)
+        return None
+
+    def think(self, words: str, called: bool) -> Decision:
+        future = self._pool.submit(self.brain.decide, words, self.view(), called)
+        try:
+            try:
+                return future.result(timeout=FILLER_S)
+            except FutureTimeout:
+                self.say(self.filler, interruptible=False)  # a slow model is covered, not left as silence
+                return future.result()
+        except Exception:  # noqa: BLE001
+            log.exception("the brain failed")
+            return Decision(ok=False)
+
+    def act(self, decision: Decision) -> tuple[str, bool]:
+        if not decision.ok:
+            return NO_BRAIN, False
+        said, end = [decision.say] if decision.say else [], False
+        for action in decision.actions:
+            if action.kind == "end":
+                end = True
+            else:
+                said.append(self._do(action))
+        if decision.confirm is not None:
+            self._pending = (decision.confirm, self.clock())
+        if decision.dictate is not None:
+            self._dictating = (decision.dictate, self.clock())
+        return " ".join(s for s in said if s), end
+
+    def _do(self, action: Action) -> str:
+        return self.ask_senior(action.text) if action.kind == "senior" else self.hands.do(action, self.sessions)
+
+    def ask_senior(self, question: str) -> str:
+        if self.senior is None:
+            return "The senior is off — set WALKIE_SENIOR=1 and install Claude Code."
+        view = self.view()
+        folders = {Path(s.cwd) for s in view.sessions if s.cwd}
+        folders |= {Path(s.path).parent for s in view.sessions if s.path}  # their transcripts
+        busy = self.senior.ask(question, digest(view, names_of(view)), sorted(folders | set(self.senior_dirs)),
+                               done=lambda said: self._tell(said, first=True))
+        return busy or "I asked the senior. I'll tell you when it answers."
+
+    def view(self) -> View:
+        return View(self.sessions, self.clock(), self._closed, self._threads, self.link.tabs())
+
+    # --- ears ---
+
+    def listen(self, wait_s: float, ack: bool) -> str | None:
+        """Your next phrase as text; None when you said nothing within ``wait_s``; "" when recognition failed."""
+        started = time.monotonic()
+        acked = not ack
+        loud = 0
+        while time.monotonic() - started < wait_s and not self._stop.is_set():
+            if not acked and time.monotonic() - started >= ACK_S:
+                acked = True
+                self.say(self.ack, interruptible=False)
+                started = time.monotonic()
+            frame = self.mic.read(0.2)
+            if frame is None:
+                continue
+            speech = rms(frame) > self._speech_level()
+            self._hear(frame, speech)
+            loud = loud + 1 if speech else 0
+            if loud >= SPEECH_FRAMES:
+                text = self._transcribe(list(self._recent))
+                if text is not None:
+                    return text
+                loud = 0  # it was noise: the line stays open for what's left of it
+        return None
+
+    def _transcribe(self, preroll: list[np.ndarray]) -> str | None:
+        """The phrase as text; None when no words came (noise); "" when the recognition failed."""
+        names = [s.title for s in self.sessions if s.title][:40]
+        listener = self.listener([self.name, *names])
+        try:
+            listener.open()
+        except Exception:  # noqa: BLE001
+            log.exception("the speech recognition did not open")
+            return ""
+        try:
+            for frame in preroll:
+                listener.push(frame.tobytes())
+            started = time.monotonic()
+            committed = False
+            while True:
+                text = listener.result()
+                if text is not None:
+                    if text:
+                        log.debug("heard: %s", text)
+                        return text
+                    return "" if listener.failed else None
+                frame = self.mic.read(0.2)
+                if frame is not None:
+                    listener.push(frame.tobytes())
+                elapsed = time.monotonic() - started
+                if elapsed >= NO_WORDS_S and not listener.heard():
+                    return None  # a cough, a keyboard: no words — the stream is closed, nothing is said
+                if elapsed >= MAX_PHRASE_S and not committed:
+                    listener.commit()
+                    committed = True
+                if elapsed >= MAX_PHRASE_S + RESULT_WAIT_S:
+                    return "" if listener.failed else None
+        finally:
+            listener.close()
+
+    def _hear(self, frame: np.ndarray, speech: bool | None = None) -> None:
+        level = rms(frame)
+        self._recent.append(frame)
+        if not speech:
+            self._floor.append(level)
+
+    def _speech_level(self) -> float:
+        floor = float(np.median(self._floor)) if self._floor else 0.0
+        return max(MIN_SPEECH_RMS, NOISE_FACTOR * floor)
+
+    def _speaking_now(self) -> bool:
+        return bool(self._recent) and rms(self._recent[-1]) > self._speech_level()
+
+    # --- voice ---
+
+    def say(self, text: str, interruptible: bool = True) -> bool:
+        """Says ``text``; False when you talked over it (it stopped at once)."""
+        text = for_speech(text, tags=self.voice.tags)
+        if not text:
+            return True
+        log.info("saying %d chars", len(text))
+        finished: list[bool] = []
+
+        def play() -> None:
+            try:
+                finished.append(self.speaker.play(self.voice.speech(text)))
+            except Exception as error:  # noqa: BLE001 - said in the log plainly; the radio goes on
+                log.error("the voice failed: %s — check ELEVENLABS_API_KEY and WALKIE_VOICE", error)
+                finished.append(True)
+
+        player = threading.Thread(target=play, name="voice", daemon=True)
+        player.start()
+        self.mic.drain()
+        loud = 0
+        deadline = time.monotonic() + MAX_SAY_S
+        while player.is_alive():
+            if time.monotonic() > deadline:  # the audio device hangs: give up the phrase, not the radio
+                log.warning("a phrase played longer than %.0f s: cut", MAX_SAY_S)
+                self.speaker.cut()
+                return True
+            frame = self.mic.read(0.1)
+            if frame is None or not (interruptible and self.barge_in):
+                continue
+            loud = loud + 1 if rms(frame) > self._speech_level() * 1.5 else 0
+            self._recent.append(frame)
+            if loud >= BARGE_FRAMES:
+                log.info("talked over: stopping")
+                self.speaker.cut()
+                player.join(2.0)
+                return False
+        player.join()
+        self.mic.drain()  # what the mic heard was walkie's own voice
+        return True
+
+    def _tell(self, text: str, first: bool = False) -> None:
+        if text:
+            with self._news_lock:
+                (self._news.appendleft if first else self._news.append)((self.clock(), text))
+
+    def _say_news(self) -> None:
+        """The oldest piece of news, alone — the rest wait for the next quiet moment, none is dropped."""
+        now = self.clock()
+        with self._news_lock:
+            while self._news and now - self._news[0][0] > NEWS_MAX_AGE_S:
+                self._news.popleft()
+            if not self._news:
+                return
+            _, text = self._news.popleft()
+        self.brain.note(now, text)
+        if self.say(text):  # heard to the end: the line stays open a moment for your answer
+            self.conversation(called=False, wait_s=NEWS_LINE_S, ack=False)
+        else:  # you talked over it: you are speaking to walkie
+            self.conversation(called=True, ack=False)
+
+
+def without_name(words: str, name: str) -> str:
+    """Your words without the call itself: «Hey, Jarvis. Tell the backend…» → «Tell the backend…»."""
+    call = re.compile(rf"^\W*(?:(?:hey|hi|hello|ok|okay|yo|эй|хей|слушай)\W+)?{re.escape(name)}\W*", re.I)
+    rest, removed = call.subn("", words, count=1)
+    rest = rest.strip()
+    if not removed or not rest:  # no call in it, or nothing but the call: the words stay as they were
+        return words.strip()
+    return rest[:1].upper() + rest[1:]
+
+
+def news_of(event: Event) -> str:
+    """What to say when a session changed: «Backend is done: All tests pass.» / «Docs is waiting for you: Push?»"""
+    title = event.session.title or ("Codex" if event.session.kind == "codex" else "A session")
+    text = " ".join(event.session.last_text.split())
+    if event.kind == "waiting":
+        asked = [s.strip() for s in SENTENCE.findall(text) if s.strip().endswith("?")]
+        question = asked[-1] if asked else ""
+        return f"{title} is waiting for you" + (f": {question[:160]}" if question else ".")
+    first = next((s.strip() for s in SENTENCE.findall(text) if s.strip()), "")
+    return f"{title} is done" + (f": {first[:140]}" if first else ".")

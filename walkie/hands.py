@@ -1,0 +1,144 @@
+"""The hands: what the brain decided, done — and what came of it, in words to say.
+
+* Claude Code: tasks, stops and slash commands go through the plugin inside the session (``link.send``); the
+  plugin puts a task in as your own prompt and answers whether it started. Nothing is typed.
+* VS Code: tabs are shown, closed sessions and Codex threads are opened through the bridge (``link.bridge``).
+* Codex: its chat box takes no text from outside, so the bridge opens Codex's side bar and the keyboard types
+  (Windows; ``keyboard.py``).
+
+Every outcome is said as it is: «Sent», or why not. Nothing is claimed that did not happen.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+
+from walkie.brain import Action
+from walkie.link import OFF_BRIDGE, OFF_LINK, Link
+from walkie.sessions import Session
+
+NO_TURN = "no turn is running"  # the plugin's answer to a stop when its session is idle
+
+log = logging.getLogger("walkie")
+
+NEW_SESSION_S = 20.0  # a new tab's plugin says hello within this
+NO_PLUGIN = "{name} isn't on the link — is the walkie-link plugin installed in Claude Code?"
+NO_BRIDGE = "the VS Code bridge isn't connected — is the walkie-bridge extension installed?"
+
+
+class Hands:
+    def __init__(self, link: Link, watchers, keyboard=None, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self._link, self._watchers, self._keyboard = link, watchers, keyboard
+        self._clock, self._sleep = clock, sleep
+
+    @property
+    def types_into_codex(self) -> bool:
+        return self._keyboard is not None
+
+    def do(self, action: Action, sessions: list[Session]) -> str:
+        """Does one action; returns what to say about it ("" when there is nothing to add)."""
+        session = next((s for s in sessions if s.id == action.session), None)
+        try:
+            if action.kind == "send":
+                return self.send(action, session)
+            if action.kind == "show":
+                return self.show(action, session)
+            if action.kind == "stop":
+                done, detail = self._link.send(action.session, "abort")
+                return f"Stopped {action.name}." if done else _why(action.name, detail, stop=True)
+            if action.kind == "command":
+                done, detail = self._link.send(action.session, "command", action.text, action.args)
+                return f"Ran /{action.text} in {action.name}." if done else _why(action.name, detail)
+            if action.kind == "new":
+                return self.new(action.text, sessions)
+        except Exception:  # noqa: BLE001 - one broken action must not take the radio down; it is said
+            log.exception("the action %s failed", action.kind)
+            return f"That didn't work: {action.kind} {action.name} failed."
+        return ""
+
+    def send(self, action: Action, session: Session | None) -> str:
+        if session is not None and session.kind == "codex":
+            return self._to_codex(action.text)
+        done, detail = self._link.send(action.session, "task", action.text)
+        if done:
+            return f"Sent to {action.name}." if detail != "queued" else f"Queued for {action.name}, after its turn."
+        return _why(action.name, detail)
+
+    def show(self, action: Action, session: Session | None) -> str:
+        if action.text == "codex-thread":
+            done, detail, _ = self._link.bridge("codex_open", {"thread": action.session})
+            if done:
+                self._watchers.select(action.session)
+                return ""
+            return _bridge_why(detail)
+        if action.text == "codex":
+            done, detail, _ = self._link.bridge("codex_sidebar")
+            return "" if done else _bridge_why(detail)
+        label = tab_for(session.title if session else action.name, self._link.tabs())
+        if label is not None:
+            done, detail, _ = self._link.bridge("show", {"label": label})
+            if done:
+                self._link.bridge("claude_last")
+                return ""
+        done, detail, _ = self._link.bridge("claude_open", {"session": action.session})
+        return "" if done else _bridge_why(detail)
+
+    def new(self, text: str, sessions: list[Session] = ()) -> str:
+        """A new Claude Code tab, and the task given to it — only to a session that is new on the link and has no
+        transcript yet: an old tab that merely reconnects in the meantime must not get it."""
+        before = set(self._link.sessions())
+        known = {s.id for s in sessions}
+        done, detail, _ = self._link.bridge("claude_new")
+        if not done:
+            return _bridge_why(detail)
+        if not text:
+            return "Opened a new session."
+        end = self._clock() + NEW_SESSION_S
+        while self._clock() < end:
+            fresh = [s for s in self._link.sessions() if s not in before and s not in known]
+            if fresh:
+                sent, detail = self._link.send(fresh[0], "task", text)
+                return "Started a new session with that." if sent else _why("the new session", detail)
+            self._sleep(0.5)
+        return "I opened a new tab, but its plugin didn't check in, so the task wasn't sent."
+
+    def _to_codex(self, text: str) -> str:
+        if self._keyboard is None:
+            return "I can't type into Codex on this system yet."
+        waiting = self._keyboard.ready()
+        if waiting:
+            return waiting
+        done, detail, _ = self._link.bridge("codex_sidebar")
+        if not done:
+            return _bridge_why(detail)
+        self._sleep(1.0)  # the side bar takes the keyboard
+        failed = self._keyboard.type_and_send(text)
+        return f"Codex: {failed}." if failed else "Sent to Codex."
+
+
+def tab_for(title: str, tabs: list[dict]) -> str | None:
+    """The label of the one Claude Code tab showing ``title``. VS Code cuts long labels («Fix the login bug in…»)."""
+    title = " ".join(title.split())
+    found = []
+    for tab in tabs:
+        if tab.get("kind") != "claude":
+            continue
+        label = str(tab.get("label") or "")
+        bare = label[:-1].rstrip() if label.endswith("…") else label
+        if label == title or (label.endswith("…") and bare and title.startswith(bare)):
+            found.append(label)
+    return found[0] if len(found) == 1 else None
+
+
+def _why(name: str, detail: str, stop: bool = False) -> str:
+    if detail == OFF_LINK:
+        return NO_PLUGIN.format(name=name)
+    if stop and detail == NO_TURN:
+        return f"{name} isn't running anything."
+    return f"{name}: {detail}."
+
+
+def _bridge_why(detail: str) -> str:
+    return NO_BRIDGE[0].upper() + NO_BRIDGE[1:] if detail == OFF_BRIDGE else f"VS Code: {detail}."

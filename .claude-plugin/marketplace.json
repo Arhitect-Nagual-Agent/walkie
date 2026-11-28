@@ -1,0 +1,12 @@
+{
+  "name": "walkie",
+  "description": "walkie — a walkie-talkie for your coding agents. The Claude Code side of it.",
+  "owner": { "name": "Konstantin_Arhitect" },
+  "plugins": [
+    {
+      "name": "walkie-link",
+      "source": "./plugin/walkie-link",
+      "description": "The walkie link inside each Claude Code session: takes spoken tasks, stops and slash commands from walkie."
+    }
+  ]
+}
