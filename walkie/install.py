@@ -175,7 +175,8 @@ def code_cli() -> str | None:
 def run_code(*args: str) -> tuple[int, str]:
     cli = code_cli()
     if cli is None:
-        return 2, "VS Code's `code` command was not found (Command Palette → «Shell Command: Install 'code' in PATH»)"
+        return 2, ("VS Code's `code` command was not found (Command Palette → «Shell Command: Install 'code' command in "
+                   "PATH»)")
     done = subprocess.run([cli, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=TIMEOUT_S)
     return done.returncode, (done.stdout + done.stderr).strip()

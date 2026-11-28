@@ -19,8 +19,8 @@ Claude Code sessions (via a plugin), VS Code tabs (via an extension) and Codex (
 ## Rules
 
 - Write the failing test first; keep every test free of real keys, audio devices and network.
-- Never weaken a safety rule in `brain._decision` (send needs a send-word, read-then-only-reply, stop/command need
-  their words) without a test showing why.
+- Never weaken a safety rule in `brain.Brain._decision` (send needs a send-word, read-then-only-reply, stop/command
+  need their words, not negated or asked about; every word of a text must be the user's) without a test showing why.
 - The plugin's and the bridge's signing must match `link.sign` byte for byte — `tests/test_plugin_contract.py`
   and `tests/test_bridge_contract.py` check it. Every request is signed and every answer proven; never add a path
   that skips it.

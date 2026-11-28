@@ -7,7 +7,8 @@
 
 **A walkie-talkie for your coding agents.** Put on a headset and walk away from the keyboard: walkie tells you when a
 Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Every Claude Code
-session — VS Code tabs and terminals — plus Codex in VS Code.
+session — VS Code tabs and terminals — plus the Codex thread in VS Code's side bar (your words reach Codex by typing:
+Windows, opt-in).
 
 > **Built on Windows.** walkie is made and used every day on Windows 11 with VS Code. On macOS and Linux the whole test
 > suite passes in CI on every push, but nobody has run it there live yet. If you do, please
@@ -53,12 +54,13 @@ edges; issues welcome.
 - **Knows all your sessions.** It reads the transcripts Claude Code and Codex already write: who's working and for
   how long, what each one said last, which one asks you something. Nothing to set up per session.
 - **Tells you what needs you.** "Docs is waiting for you: push them to main?" "Backend is done: all 42 tests pass."
-  "API needs your permission to run a command." (Done is announced after turns longer than three minutes.)
+  "API needs your permission to run a command." (Done is announced after turns of three minutes or more.)
 - **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
   Claude Code plugin, not keystrokes; a busy session gets it after its current turn. If the text isn't your own
   words, walkie reads it back first.
-- **Moves your editor.** Shows a session's tab, reopens a closed Claude Code session by name, opens a Codex thread —
-  through a VS Code extension that uses VS Code's own API.
+- **Moves your editor.** Shows a session's tab, reopens one of the last five Claude Code sessions you closed in the
+  past two days by name, opens one of your ten newest Codex threads — through a VS Code extension that uses VS Code's
+  own API.
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then reports back.
@@ -90,8 +92,8 @@ run at once and you want to know which one needs you.
 **Your voice, your choice:** pick any voice in the [ElevenLabs Voice Library](https://elevenlabs.io/app/voice-library)
 and put its id into `WALKIE_VOICE`.
 
-**Platforms:** used live on Windows. macOS and Linux run the test suite in CI on every push but haven't been used live
-yet — reports welcome.
+**Platforms:** used live on Windows. macOS and Linux run the test suite in CI on every push to `main` and every pull
+request, but haven't been used live yet — reports welcome.
 
 ## Quick start
 
@@ -189,23 +191,29 @@ do what they're best at: the senior is Claude Code on Opus. Reproduce it on your
 **Checks live in code, not in the prompt.** A small model forgets a rule; code doesn't. They are keyword checks
 (English and Russian), not understanding, so each one fails closed — when in doubt, walkie asks:
 
-- A task goes out only when your words ask to pass something on — not "tell me…", not "don't tell…", not a question —
-  and name the session (or it's the only one, or you named it a moment ago). Otherwise: "Send that to Backend?"
-- The text must be your own words: when the model's text isn't — a word added, or a "yes" you never said — walkie
-  reads it back first. The same goes for a slash command's arguments and for the question to the senior.
+- A task goes out only when your words ask to pass something on — not "tell me…", not "don't tell…", not a question
+  about it ("did you tell…?"; "can you tell…?" does ask) — and name the session (or it's the only one, or you named
+  it a phrase ago and say "it"). Otherwise: "Send that to Backend?"
+- The text must be your own words: every word of the model's text must be one you said (compared by its first five
+  letters; only the small words that join yours, like "the" or "to", are let through). A word changed or added, or a
+  "yes" you never said, and walkie reads it back first. The same goes for a slash command's arguments and for the
+  question to the senior.
 - A new session needs "new/start" in your words, the senior needs "senior", a stop needs "stop", a slash command its
-  own name; "/clear" and "/goal" always ask first.
+  own name — and none of them counts when it's negated or asked about ("did you compact…?"); "/clear" and "/goal"
+  always ask first.
 - Whatever agents wrote — transcripts, tab names, walkie's own news — reaches the model framed as data. After it
   reads a session, the model may only talk.
 
 **Examples beat prohibitions.** A "don't repeat yourself" line in the prompt changed nothing (5 of 5 still repeated)
-and made the model open tabs nobody asked for (3 of 5). An example — "My bad. I can hear you now, say it again" — took
+and made the model open tabs nobody asked for (3 of 5). An example — "My bad. I can hear you now — say it again." — took
 invented "I fixed it" claims from one in two to zero in eight. And a small model makes one call per phrase, picked by
 the verb, so "show it and tell me what's there" got its own tool.
 
 **Everything on the wire is signed, both ways.** The plugin and the bridge sign each request with an HMAC of a token
 that never leaves your disk, and take an answer only with walkie's own signature on it; the port is bound
-exclusively. A program that grabs the port gets nothing and can't steer your sessions or your editor. The plugin asks
+exclusively. A program that grabs the port gets nothing and can't steer your sessions or your editor. Signed isn't
+encrypted: the link is plain HTTP on `127.0.0.1`, so something able to capture loopback traffic (usually admin or root)
+could read the prompts and tab names on it, but not forge or replay a request. The plugin asks
 "anything for me?" and never holds the request open — that would hold Claude Code itself (a prompt typed behind a
 running turn started up to 20 s late when it did).
 
@@ -250,7 +258,7 @@ walkie is meant to be forked. Each part sits behind a tiny interface:
 | the wake word | train with [openWakeWord](https://github.com/dscripka/openWakeWord) | `~/.walkie/models/<name>.onnx` + `WALKIE_WAKE_MODEL` |
 | another agent (watch only) | a watcher with `poll(now) -> (sessions, events)` | add it in `__main__.make_watchers`; to talk to it, a route in `hands.Hands.send` |
 | typing on macOS / Linux | `Keyboard` (`ready`, `type_and_send`) | return it from `keyboard.make_keyboard` |
-| your language | `brain.ASKS`, `brain.COMMANDS_ASKED`, `radio.YES` / `CANCEL`, the greetings in `radio.without_name` | — |
+| your language | in `brain`: `ASKS`, `TO_WALKIE`, `NEGATED`, `ASKED_ABOUT`, `REFERS`, `COMMON`, `JOINING`, `COMMANDS_ASKED`; in `radio`: `YES` / `CANCEL`, the greetings in `without_name` | — (miss `NEGATED` and "don't tell…" would send) |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -259,16 +267,22 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 What leaves your machine:
 
 - **To ElevenLabs:** your speech, from the moment you start talking to walkie until the phrase ends; up to twenty
-  short session names as recognition hints; and what walkie says — which quotes your agents' answers.
-- **To your brain's provider:** the digest (what each session was asked and said last, tab names) and what walkie
+  short names as recognition hints — walkie's own and your sessions'; and what walkie says — which quotes your agents'
+  answers.
+- **To your brain's provider:** what you say, as text, and the last half hour of the conversation; the digest — each
+  session's name, folder name and state, what it was asked and said last, its latest steps and what it asks
+  permission for (a command or a path), the names of closed sessions and Codex threads, tab names; and what walkie
   reads on your request.
-- **Nothing else.** The wake word, the transcripts, the token and the senior's notes stay on your disk.
+- **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
+  question, the digest, and the files and transcripts the senior reads.
+- **Nothing else.** The wake word, the token and the senior's notes stay on your disk.
 
 On your machine: the link listens on `127.0.0.1` only, bound exclusively; every request and answer is signed with a
 token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux, like `config.env` with your keys)
 that never goes on the wire. That token is the right to put prompts into your sessions as you: any program running
-as you can read it — your agents included. The plugin never types — it hands Claude Code your prompt. The senior reads only your live sessions' folders and
-transcripts, never your home folder, with a denylist of key-file names (`.env`, `*.pem`, `.ssh/`,
+as you can read it — your agents included. The plugin never types — it hands Claude Code your prompt. The senior
+reads only your live sessions' folders and transcripts (and the folders in `WALKIE_SENIOR_DIRS`, if you list any),
+never your home folder, with a denylist of key-file names (`.env`, `*.pem`, `.ssh/`,
 `.credentials.json`, `auth.json`, …). A link inside a project that points outside it is not followed: Claude Code
 resolves it and refuses (checked with a junction on Windows).
 
@@ -281,9 +295,11 @@ How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md)
 - **Live on Windows only so far**; macOS and Linux pass the tests in CI.
 - **The wake word** is the stock English "Hey Jarvis" model; with a strong accent, train your own. Its pretrained
   models are non-commercial (CC BY-NC-SA 4.0) — for use at work, train your own.
-- **In an open conversation** walkie sometimes answers words that weren't for it (1 of 5 in my test); two such phrases
-  in a row close the line.
-- **One VS Code window** is steered at a time: the one you used last. VS Code Insiders isn't found for Codex typing.
+- **In an open conversation** walkie sometimes answers words that weren't for it (1 of 5 in my test); two phrases in a
+  row that it leaves unanswered close the line.
+- **One VS Code window** is steered at a time: the one you used last. VS Code Insiders isn't supported: `walkie setup`
+  installs the bridge with the `code` command, the `claude` inside the extension is looked for in `~/.vscode`, and
+  Codex typing looks for VS Code's window.
 
 ## FAQ
 
@@ -291,7 +307,8 @@ How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md)
 sending, stopping, slash commands and the senior all work. Showing a tab, opening a new or a closed session and Codex
 need VS Code.
 **Cursor, Windsurf, other agents?** walkie reads Claude Code and Codex transcripts. Another agent is a watcher class.
-**Fully local?** Swap the speech-to-text, the voice and the brain for local ones (see Hack it); the wake word already is.
+**Fully local?** Swap the speech-to-text, the voice and the brain for local ones (see Hack it) and turn the senior off
+(`WALKIE_SENIOR=0`, it is Claude Code in the cloud); the wake word already is local.
 **Bluetooth headset sounds like a phone call?** While the microphone is open, most headsets switch to their call
 profile. A wired or USB headset avoids it.
 **What if Claude Code changes its plugin API?** Then the plugin needs an update; `claude plugin validate
@@ -307,7 +324,9 @@ alike — walkie writes the port it uses to `~/.walkie/link.port`); a silent mic
 ## Uninstall
 
 `walkie setup --remove` takes the plugin out of Claude Code's settings (backed up first) and the bridge out of VS
-Code. Then delete `~/.walkie` (models, token, keys, the senior's notes) and the clone.
+Code; a plugin you added with `/plugin install` comes out with `/plugin uninstall walkie-link`. Then
+`pipx uninstall walkie-agents` (or `uv tool uninstall walkie-agents`; from a clone, delete it) and delete `~/.walkie`
+(models, token, keys, the senior's notes).
 
 ## Authors
 

@@ -22,8 +22,8 @@ If they'd rather not hand keys to you, they paste them into `~/.walkie/config.en
 | Python | `python3 --version` (Windows: `py -3 --version`) | 3.10 or newer |
 | git | `git --version` | any |
 | PortAudio (Linux only) | `ldconfig -p \| grep libportaudio` | if missing: `sudo apt install libportaudio2` (ask the user before sudo) |
-| Claude Code | `claude --version` | 2.1.275+ for the plugin (tested with 2.1.332); without it there's no passing words into sessions and no senior. walkie also finds the `claude` inside the VS Code extension; an npm `claude.cmd` is never used — point `WALKIE_CLAUDE` at a native executable |
-| VS Code CLI | `code --version` | optional; without it there's no tab control (tell the user: Command Palette → «Shell Command: Install 'code' command in PATH») |
+| Claude Code | `claude --version` | 2.1.275+ for the plugin (tested with 2.1.332); without it there's no passing words into sessions and no senior. walkie also finds the `claude` inside the VS Code extension; the senior refuses an npm `claude.cmd` — point `WALKIE_CLAUDE` at a native executable |
+| VS Code CLI | `code --version` | optional; `walkie setup` uses it to install the tab bridge (it also looks where the installers put it); without it, install `~/.walkie/walkie-bridge-*.vsix` by hand, or tell the user: Command Palette → «Shell Command: Install 'code' command in PATH» |
 | Codex | does `~/.codex` exist? | optional |
 
 ## 2. Get the code and install it
@@ -75,20 +75,22 @@ A broken setting comes back as one check named `Settings` with the setting's nam
 | Claude Code | set `WALKIE_CLAUDE` in `~/.walkie/config.env` to the native `claude` executable |
 | Claude Code plugin | `walkie setup`; then restart the user's open Claude Code sessions (only new sessions load it) |
 | VS Code bridge | `walkie setup`, or install `~/.walkie/walkie-bridge-*.vsix` from VS Code's Extensions view («Install from VSIX…») |
-| Port taken | another walkie is running, or set `WALKIE_PORT` |
+| Port <number> | taken: another walkie is running, or set `WALKIE_PORT` |
 
-Then `walkie status` must print the user's live sessions (or «No live sessions.» if none is open).
+Then `walkie status` must print the user's sessions with a transcript from the last six hours (or «No live
+sessions.» if there are none).
 
 ## 6. Hand over
 
 Tell the user, in their language:
 
 1. Restart the Claude Code sessions that were open before setup.
-2. Put on a headset and run `walkie run`; say «Hey Jarvis, how's it going?».
+2. Put on a headset and run `~/walkie/.venv/bin/walkie run` (Windows: `~\walkie\.venv\Scripts\walkie run`) — the
+   `walkie` command lives in that venv; or activate the venv first. Say «Hey Jarvis, how's it going?».
 3. To make it theirs: `~/.walkie/persona.md` (start from `walkie/prompts/persona.md`) and `WALKIE_VOICE` (any
    ElevenLabs voice id). Everything else is in `~/.walkie/config.env`. On Windows, typing into Codex is opt-in:
    `WALKIE_CODEX_TYPING=1` — tell them walkie types into whatever has the focus inside VS Code after opening
    Codex's side bar, and let them decide.
-4. To remove: `walkie setup --remove`, then delete `~/.walkie` and the clone.
+4. To remove: `walkie setup --remove` (from the venv, as above), then delete `~/.walkie` and the clone.
 
 Don't start `walkie run` yourself: it opens the microphone, and that's the user's call.
