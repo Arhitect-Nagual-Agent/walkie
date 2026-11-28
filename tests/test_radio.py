@@ -367,6 +367,32 @@ def test_a_dropped_task_is_told():
     assert parts["voice"].said == ["Backend didn't take your task: the turn was cancelled."]
 
 
+def test_a_permission_is_told_in_words_and_a_question_once():
+    # found by the video's live run, 28.11: a session asking with AskUserQuestion was told twice — «docs is waiting
+    # for you» (its transcript) and «docs needs your permission for AskUserQuestion» (the plugin); and on Windows the
+    # shell tool is «PowerShell», which means nothing said aloud
+    class Asking(FakeLink):
+        def events(self):
+            return [{"kind": "waiting", "session": "d1", "action": "AskUserQuestion"},
+                    {"kind": "waiting", "session": "w1", "action": "PowerShell node --test"},
+                    {"kind": "waiting", "session": "a1", "action": "Bash python -m unittest"},
+                    {"kind": "waiting", "session": "b1", "action": "Edit C:/work/app.py"},
+                    {"kind": "waiting", "session": "b1", "action": "WebFetch https://example.com"}]
+
+    mic = FakeMic(*[silence() for _ in range(6)])
+    sessions = [Session(id="d1", title="docs"), Session(id="w1", title="web"), Session(id="a1", title="api"),
+                Session(id="b1", title="Backend")]
+    radio, parts = make(mic, [], sessions=sessions)
+    radio.link = Asking()
+    radio.poll()
+    for _ in range(5):
+        radio.step()
+    assert parts["voice"].said == ["web needs your permission to run a command.",
+                                   "api needs your permission to run a command.",
+                                   "Backend needs your permission to edit a file.",
+                                   "Backend needs your permission for WebFetch."]
+
+
 def test_a_confirmed_question_goes_to_the_senior():
     pending = Action("senior", text="compare the sessions")
     mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())

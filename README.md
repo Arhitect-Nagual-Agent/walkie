@@ -38,7 +38,7 @@ edges; issues welcome.
 - **Knows all your sessions.** It reads the transcripts Claude Code and Codex already write: who's working and for
   how long, what each one said last, which one asks you something. Nothing to set up per session.
 - **Tells you what needs you.** "Docs is waiting for you: push them to main?" "Backend is done: all 42 tests pass."
-  "API needs your permission for Bash." (Done is announced after turns longer than three minutes.)
+  "API needs your permission to run a command." (Done is announced after turns longer than three minutes.)
 - **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
   Claude Code plugin, not keystrokes; a busy session gets it after its current turn. If the text isn't your own
   words, walkie reads it back first.
