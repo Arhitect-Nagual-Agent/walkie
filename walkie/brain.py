@@ -62,6 +62,12 @@ TO_WALKIE = re.compile(r"\s*(?:,|me\b|us\b|you\b|what\b|how\b|where\b|when\b|why
 NEGATED = re.compile(r"\b(?:don['’]?t|doesn['’]?t|do not|does not|not|never|no need to|won['’]?t|shouldn['’]?t|"
                      r"mustn['’]?t|can['’]?t|cannot|не|нельзя|никогда)\b(?!\s+(?:forget|забу\w*|забыва\w*))"
                      r"[^,.;:!?—–]*$", re.I)
+# «did you stop the backend?», «what did you tell docs?», «should I ask docs to push?», «надо ли сказать доксу?»: a
+# question about a deed asks nothing of it (the review of the docs, 28.11: each of these was done) — but «can you /
+# could you tell docs…?» asks politely, and «tell docs: should we push?» passes a question on
+ASKED_ABOUT = re.compile(r"(?:^|[,.;:!?—–])\s*(?:(?:and|so|but|then|а|и|но)\s+)?(?:(?:what|why|when|where|how|who|"
+                         r"which|whether)\s+)?(?:did|does|do|has|have|had|is|are|was|were|should|shall|must|may|might|"
+                         r"am)\b[^,.;:!?—–]*$|\bли\b[^,.;:!?—–]*$", re.I)
 COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
     "compact": r"\b(compact|сожми|сжать)\b",
     "clear": r"\b(clear|очисти\w*|сотри)\b",
@@ -151,15 +157,27 @@ def _packaged(file: str) -> str:
 
 
 def asks(kind: str, words: str) -> bool:
-    """Whether your words ask for this: an asking word that isn't negated («don't tell…»), isn't a Russian verb in
-    the past tense («что ты отправил?») and — for sending — isn't aimed at walkie itself («tell me…», «скажи, что…»)."""
+    """Whether your words ask for this: an asking word that isn't negated («don't tell…»), isn't asked about («did you
+    tell…?»), isn't a Russian verb in the past tense («что ты отправил?») and — for sending — isn't aimed at walkie
+    itself («tell me…», «скажи, что…»)."""
     for match in ASKS[kind].finditer(words):
         word = match.group(0).lower()
         if PAST.fullmatch(word) and word not in ORDERS_IN_LI:
             continue
-        if NEGATED.search(words[:match.start()]):
+        if NEGATED.search(words[:match.start()]) or ASKED_ABOUT.search(words[:match.start()]):
             continue
         if kind == "send" and TO_WALKIE.match(words[match.end():]):
+            continue
+        return True
+    return False
+
+
+def asks_command(command: str, words: str) -> bool:
+    """Whether your words ask for this slash command: its own word, not negated («don't compact…»), not asked about
+    («did you compact…?»)."""
+    for match in COMMANDS_ASKED[command].finditer(words):
+        before = words[:match.start()]
+        if NEGATED.search(before) or ASKED_ABOUT.search(before):
             continue
         return True
     return False
@@ -449,7 +467,7 @@ class Brain:
                 given = str(args.get("args") or "").strip()  # a goal, a name, what to keep: a text like any other
                 if not isinstance(target, Session) or target.kind != "claude":
                     said.append("Which Claude Code session?")
-                elif command not in COMMANDS or not COMMANDS_ASKED[command].search(words):
+                elif command not in COMMANDS or not asks_command(command, words):
                     said.append(f"Say the command by name if you want it run in {title}.")
                 elif command in CONFIRMED_COMMANDS or not its or (given and not yours(given, words)):
                     decision.confirm = Action("command", target.id, title, command, given)
