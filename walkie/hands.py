@@ -47,10 +47,10 @@ class Hands:
                 return self.show(action, session)
             if action.kind == "stop":
                 done, detail = self._link.send(action.session, "abort")
-                return f"Stopped {action.name}." if done else _why(action.name, detail, stop=True)
+                return f"Stopped {_called(action.name)}." if done else _why(action.name, detail, stop=True)
             if action.kind == "command":
                 done, detail = self._link.send(action.session, "command", action.text, action.args)
-                return f"Ran /{action.text} in {action.name}." if done else _why(action.name, detail)
+                return f"Ran /{action.text} in {_called(action.name)}." if done else _why(action.name, detail)
             if action.kind == "new":
                 return self.new(action.text, sessions)
         except Exception:  # noqa: BLE001 - one broken action must not take the radio down; it is said
@@ -63,7 +63,8 @@ class Hands:
             return self._to_codex(action.text)
         done, detail = self._link.send(action.session, "task", action.text)
         if done:
-            return f"Sent to {action.name}." if detail != "queued" else f"Queued for {action.name}, after its turn."
+            return (f"Sent to {_called(action.name)}." if detail != "queued"
+                    else f"Queued for {_called(action.name)}, after its turn.")
         return _why(action.name, detail)
 
     def show(self, action: Action, session: Session | None) -> str:
@@ -130,6 +131,12 @@ def tab_for(title: str, tabs: list[dict]) -> str | None:
         if label == title or (label.endswith("…") and bare and title.startswith(bare)):
             found.append(label)
     return found[0] if len(found) == 1 else None
+
+
+def _called(name: str) -> str:
+    """A session's name as said in a sentence: a long one — a prompt it was named by — in quotes, so «Stopped “Write
+    the release notes for this week”.» reads as a name, not as an order."""
+    return f"“{name}”" if len(name.split()) > 3 else name
 
 
 def _why(name: str, detail: str, stop: bool = False) -> str:

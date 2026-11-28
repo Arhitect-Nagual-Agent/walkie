@@ -60,6 +60,12 @@ def test_a_task_goes_through_the_plugin():
     assert said == "Sent to Login bug." and link.sent == [("s1", "task", "run the tests", "")]
 
 
+def test_a_long_name_is_said_as_a_name():
+    # the video's VS Code run, 28.11: «Stopped Write the release notes for this week.» — a session named by its prompt
+    said = hands().do(Action("stop", "s1", "Write the release notes for this week"), [CLAUDE])
+    assert said == "Stopped “Write the release notes for this week”."
+
+
 def test_a_session_without_the_plugin_is_explained():
     said = hands(FakeLink(linked=())).do(Action("send", "s1", "Login bug", "x"), [CLAUDE])
     assert "walkie-link plugin" in said

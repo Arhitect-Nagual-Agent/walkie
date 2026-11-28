@@ -95,6 +95,7 @@ ORDERS_IN_LI = {"пошли", "пришли"}
 CALLED = "(called by name) "
 MARKDOWN = re.compile(r"[*_#`>|]+")
 JOINED = re.compile(r"(?<=[^\W_])_(?=[^\W_])")  # «list_users» is said «list users», not «listusers»
+LINK = re.compile(r"\[([^\]\n]+)\]\([^)\n]*\)")  # «[docs/api.md](C:/…/api.md)» is said «docs/api.md»
 TAG = re.compile(r"\[([a-z][a-z ]{1,20})\]")
 VOICE_TAGS = ("deadpan", "sarcastic", "chuckles", "warmly", "impressed", "curious")
 
@@ -496,7 +497,7 @@ def for_speech(text: str, limit: int = SPOKEN_CHARS, tags: bool = True) -> str:
             return match.group(0)
         return ""
 
-    text = TAG.sub(tag, MARKDOWN.sub("", JOINED.sub(" ", text)))
+    text = TAG.sub(tag, MARKDOWN.sub("", JOINED.sub(" ", LINK.sub(r"\1", text))))
     text = " ".join(text.split())
     if len(text) <= limit:
         return text

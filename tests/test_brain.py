@@ -208,6 +208,12 @@ def test_speech_is_cut_at_a_sentence(text, limit, expected):
     assert for_speech(text, limit) == expected
 
 
+def test_a_link_is_said_as_its_words_not_its_address():
+    # the video's VS Code run, 28.11: the senior's answer was read out with «[docs/api.md](C:/walkie-demo/docs/…)»
+    said = for_speech("The senior: Yes. [docs/api.md](C:/walkie-demo/docs/docs/api.md) agrees with the README.")
+    assert said == "The senior: Yes. docs/api.md agrees with the README."
+
+
 def test_a_name_with_underscores_is_said_as_words():
     # the video's run 3, 28.11: «list_users» was said «listusers»
     assert for_speech("Pagination for list_users is in __init__.py.") == "Pagination for list users is in init.py."
