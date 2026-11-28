@@ -25,6 +25,7 @@
   pre { background: #0d1117; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 22px;
         overflow-x: auto; font: 14px/1.7 "Cascadia Mono", Consolas, monospace; }
   pre span { color: var(--amber); user-select: none; }
+  @media (max-width: 600px) { pre { white-space: pre-wrap; word-break: break-all; } }
   .links { display: flex; gap: 12px; flex-wrap: wrap; }
   .links a { padding: 10px 20px; border-radius: 999px; font-weight: 700; text-decoration: none; background: var(--amber);
              color: var(--bg); }
