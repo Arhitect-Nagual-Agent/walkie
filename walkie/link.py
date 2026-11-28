@@ -142,7 +142,14 @@ class Link:
             taken = self._waited.pop(command["id"])
             if command in self._queued.get(session, []):
                 self._queued[session].remove(command)
-            return self._results.pop(command["id"], (False, TAKEN if taken and kind != "abort" else NO_ANSWER))
+            outcome = self._results.pop(command["id"], (False, TAKEN if taken and kind != "abort" else NO_ANSWER))
+            about = self._about.get(session)
+            if kind == "abort" and outcome[0] and about is not None:
+                # the turn is over, whether or not its plugin gets to say so (an aborted turn may not): nothing it
+                # asked for is asked any more — the video's VS Code run, 28.11, was told of it 16 s after the stop
+                about.pop("asking", None)
+                about["running"] = None
+            return outcome
 
     def events(self) -> list[dict]:
         """What the sessions reported since the last look: a turn ended, a tool waits for your permission, a queued

@@ -138,6 +138,34 @@ def test_a_permission_asked_is_kept_until_its_turn_moves_on(link):
     assert link.asks() == {}  # a new turn: what was asked before is not asked any more
 
 
+def test_a_stop_ends_what_the_session_asked(link):
+    # found by the video's VS Code run, 28.11: a session stopped while its permission dialog was open kept that ask —
+    # its plugin never said the aborted turn ended
+    plugin(link, "POST", "/link/hello", {}, session="s1")
+    plugin(link, "POST", "/link/event", {"kind": "turn_start", "turnId": "t1"}, session="s1")
+    plugin(link, "POST", "/link/event", {"kind": "waiting", "action": "Bash node --test"}, session="s1")
+    answer = {}
+    stopper = threading.Thread(target=lambda: answer.update(r=link.send("s1", "abort")))
+    stopper.start()
+    for _ in range(50):
+        status, command, _, _ = plugin(link, "GET", "/link/next", session="s1")
+        if status == 200:
+            break
+        time.sleep(0.05)
+    assert command["kind"] == "abort"
+    plugin(link, "POST", "/link/result", {"id": command["id"], "ok": True, "detail": ""}, session="s1")
+    stopper.join(5)
+    assert answer["r"] == (True, "")
+    assert link.asks() == {} and link.sessions()["s1"]["running"] is None
+
+
+def test_a_stop_that_failed_keeps_what_the_session_asked(link):
+    plugin(link, "POST", "/link/hello", {}, session="s1")
+    plugin(link, "POST", "/link/event", {"kind": "waiting", "action": "Bash node --test"}, session="s1")
+    assert link.send("s1", "abort", timeout=0.3) == (False, NO_ANSWER)
+    assert link.asks()["s1"]["action"] == "Bash node --test"
+
+
 def test_the_bridge_is_signed_both_ways(link):
     status, _, proven = bridge(link, "POST", "/bridge/hello", {"folders": ["/work"], "focused": True})
     assert status == 200 and proven

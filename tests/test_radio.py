@@ -386,11 +386,14 @@ def test_a_permission_is_told_in_words_and_a_question_once():
                     {"kind": "waiting", "session": "w1", "action": "PowerShell node --test"},
                     {"kind": "waiting", "session": "a1", "action": "Bash python -m unittest"},
                     {"kind": "waiting", "session": "b1", "action": "Edit C:/work/app.py"},
-                    {"kind": "waiting", "session": "b1", "action": "WebFetch https://example.com"}]
+                    {"kind": "waiting", "session": "f1", "action": "WebFetch https://example.com"}]
 
     mic = FakeMic(*[silence() for _ in range(6)])
-    sessions = [Session(id="d1", title="docs"), Session(id="w1", title="web"), Session(id="a1", title="api"),
-                Session(id="b1", title="Backend")]
+    sessions = [Session(id="d1", title="docs", state="waiting"),
+                Session(id="w1", title="web", state="waiting", asking="PowerShell node --test"),
+                Session(id="a1", title="api", state="waiting", asking="Bash python -m unittest"),
+                Session(id="b1", title="Backend", state="waiting", asking="Edit C:/work/app.py"),
+                Session(id="f1", title="Fetcher", state="waiting", asking="WebFetch https://example.com")]
     radio, parts = make(mic, [], sessions=sessions)
     radio.link = Asking()
     radio.poll()
@@ -399,7 +402,68 @@ def test_a_permission_is_told_in_words_and_a_question_once():
     assert parts["voice"].said == ["web needs your permission to run a command.",
                                    "api needs your permission to run a command.",
                                    "Backend needs your permission to edit a file.",
-                                   "Backend needs your permission for WebFetch."]
+                                   "Fetcher needs your permission for WebFetch."]
+
+
+class Told(FakeLink):
+    """A link whose plugins told these events once."""
+
+    def __init__(self, *told):
+        self.told = list(told)
+
+    def events(self):
+        taken, self.told = self.told, []
+        return taken
+
+
+def test_news_no_longer_true_by_the_time_walkie_speaks_is_not_said():
+    # found by the video's VS Code run, 28.11: a permission asked while you talked to walkie waited its turn and was
+    # told 16 s after you had stopped that session: «… needs your permission to run a command», no dialog open
+    notes = Session(id="n1", title="notes", state="waiting", asking="Bash node --test")
+    docs = Session(id="d1", title="docs", state="waiting", last_text="Pushed. Should I tag it?")
+    api = Session(id="a1", title="api", state="idle", last_text="All 12 tests pass.")
+    mic = FakeMic(*[silence() for _ in range(6)])
+    radio, parts = make(mic, [], sessions=[notes, docs, api],
+                        events=[Event("waiting", docs, 30), Event("done", api, 400)])
+    radio.link = Told({"kind": "waiting", "session": "n1", "action": "Bash node --test"})
+    radio.poll()
+    # before walkie had a quiet moment: notes was stopped, docs answered at the keyboard, api given new work
+    parts["watchers"].sessions = [Session(id="n1", title="notes", state="idle"),
+                                  Session(id="d1", title="docs", state="working"),
+                                  Session(id="a1", title="api", state="working")]
+    radio.poll()
+    for _ in range(3):
+        radio.step()
+    assert parts["voice"].said == [] and parts["brain"].remembered == []
+
+
+def test_of_two_permissions_asked_one_after_the_other_only_the_one_still_asked_is_said():
+    backend = Session(id="b1", title="Backend", state="waiting", asking="WebFetch https://example.com")
+    mic = FakeMic(*[silence() for _ in range(4)])
+    radio, parts = make(mic, [], sessions=[backend])
+    radio.link = Told({"kind": "waiting", "session": "b1", "action": "Edit C:/work/app.py"},
+                      {"kind": "waiting", "session": "b1", "action": "WebFetch https://example.com"})
+    radio.poll()
+    for _ in range(2):
+        radio.step()
+    assert parts["voice"].said == ["Backend needs your permission for WebFetch."]
+
+
+def test_a_permission_told_while_the_sessions_were_read_is_still_said():
+    # the plugin's word and the sessions' asks are read in one poll: the word first, so the sessions read after it
+    # already show the ask — read the other way round, a true permission could be checked against older sessions
+    class Racing(Told):
+        def events(self):
+            taken = super().events()
+            parts["watchers"].sessions = [Session(id="w1", title="web", state="waiting", asking="Bash node --test")]
+            return taken
+
+    mic = FakeMic(*[silence() for _ in range(2)])
+    radio, parts = make(mic, [], sessions=[Session(id="w1", title="web", state="working")])
+    radio.link = Racing({"kind": "waiting", "session": "w1", "action": "Bash node --test"})
+    radio.poll()
+    radio.step()
+    assert parts["voice"].said == ["web needs your permission to run a command."]
 
 
 def test_a_confirmed_question_goes_to_the_senior():

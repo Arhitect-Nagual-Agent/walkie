@@ -64,6 +64,7 @@ SENTENCE = re.compile(r"(?:[^.!?]|[.!?]+(?![\s*_)\]\"'»”]|$))*[.!?]+[*_)\]\"'
 # a file path in code, with the parentheses around it: not something to read out loud
 SPOKEN_PATH = re.compile(r"\s*\(\s*`[^`]*[\\/][^`]*`\s*\)|\s*`[^`]*[\\/][^`]*`")
 ACK, FILLER = "Yes?", "One sec."
+About = tuple[str, str, str]  # what news is about: «asking» / «waiting» / «done», the session, the call asked for
 NO_BRAIN = "My brain isn't answering right now, so I did nothing."
 DEAF = "I couldn't hear that — the speech recognition failed. Say it again?"
 
@@ -82,7 +83,7 @@ class Radio:
         self.sessions: list[Session] = []
         self._closed: list[Session] = []
         self._threads: list[tuple[str, str]] = []
-        self._news: collections.deque[tuple[float, str]] = collections.deque()
+        self._news: collections.deque[tuple[float, str, About | None]] = collections.deque()
         self._news_lock = threading.Lock()
         self._pending: tuple[Action, float] | None = None
         self._dictating: tuple[Action, float] | None = None
@@ -130,20 +131,22 @@ class Radio:
     def poll(self) -> None:
         """The sessions, what changed in them, and what their plugins reported — read here, off the main thread."""
         now = self.clock()
+        told = self.link.events()  # first: the sessions read next already hold what the plugins told
         sessions, events = self.watchers.poll(now)
         self.sessions = sessions
         self._closed = list(self.watchers.closed(now))
         self._threads = list(self.watchers.threads())
         for event in events:
-            self._tell(news_of(event))
-        for event in self.link.events():
+            self._tell(news_of(event), about=(event.kind, event.session.id, ""))
+        for event in told:
             session = next((s for s in sessions if s.id == event.get("session")), None)
             title = session.title if session and session.title else "A session"
             if event.get("kind") == "waiting":
                 action = str(event.get("action") or "")
                 if action.split(" ")[0] in ASKING:  # a question: its transcript tells it already («… is waiting for you»)
                     continue
-                self._tell(f"{title} needs your permission {permission_words(action)}.")
+                self._tell(f"{title} needs your permission {permission_words(action)}.",
+                           about=("asking", str(event.get("session") or ""), action))
             elif event.get("kind") == "dropped":  # «Queued» was said; it never started — say so
                 reason = str(event.get("reason") or "no reason given").rstrip(".")
                 self._tell(f"{title} didn't take your task: {reason}.")
@@ -369,25 +372,47 @@ class Radio:
         self.mic.drain()  # what the mic heard was walkie's own voice
         return True
 
-    def _tell(self, text: str, first: bool = False) -> None:
+    def _tell(self, text: str, first: bool = False, about: About | None = None) -> None:
+        """News to say at the next quiet moment; ``about`` — what has to stay true for it to be said then."""
         if text:
             with self._news_lock:
-                (self._news.appendleft if first else self._news.append)((self.clock(), text))
+                (self._news.appendleft if first else self._news.append)((self.clock(), text, about))
 
     def _say_news(self) -> None:
-        """The oldest piece of news, alone — the rest wait for the next quiet moment, none is dropped."""
+        """The oldest piece of news, alone — the rest wait for the next quiet moment. News waits out a conversation:
+        what stopped being true meanwhile (still_true) is dropped, never said; nothing else is."""
         now = self.clock()
         with self._news_lock:
-            while self._news and now - self._news[0][0] > NEWS_MAX_AGE_S:
+            while self._news:
+                at, text, about = self._news[0]
+                if now - at <= NEWS_MAX_AGE_S and (about is None or still_true(about, self.sessions)):
+                    break
                 self._news.popleft()
+                if about is not None:
+                    log.info("not said, no longer true: %s", text)
             if not self._news:
                 return
-            _, text = self._news.popleft()
+            _, text, _ = self._news.popleft()
         self.brain.note(now, text)
         if self.say(text):  # heard to the end: the line stays open a moment for your answer
             self.conversation(called=False, wait_s=NEWS_LINE_S, ack=False)
         else:  # you talked over it: you are speaking to walkie
             self.conversation(called=True, ack=False)
+
+
+def still_true(about: About, sessions: list[Session]) -> bool:
+    """Whether news is still true as walkie gets to say it: a permission still asked (and not another one since), a
+    question still unanswered, a session done that took no new work since. A session walkie no longer sees can't be
+    checked: its news is said."""
+    kind, session_id, action = about
+    session = next((s for s in sessions if s.id == session_id), None)
+    if session is None:
+        return True
+    if kind == "asking":
+        return bool(session.asking) and action.startswith(session.asking)
+    if kind == "waiting":
+        return session.state == "waiting"
+    return session.state != "working"
 
 
 def without_name(words: str, name: str) -> str:

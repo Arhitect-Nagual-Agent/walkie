@@ -43,8 +43,9 @@ A question walkie asked ("Send that to Docs?", "What should I tell Docs?") lives
 too" is not a yes.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
-is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, none is
-dropped. Talking over the news starts a conversation.
+is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait. News
+that stopped being true while it waited — the permission answered or its turn stopped, the question answered, the
+session given new work — is dropped, not said. Talking over the news starts a conversation.
 
 ## The brain
 
