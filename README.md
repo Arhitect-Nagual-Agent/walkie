@@ -2,10 +2,16 @@
 
 [![CI](https://github.com/Arhitect-Nagual-Agent/walkie/actions/workflows/ci.yml/badge.svg)](https://github.com/Arhitect-Nagual-Agent/walkie/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Built on Windows](https://img.shields.io/badge/built%20on-Windows%2011-0078D4)
+![macOS and Linux](https://img.shields.io/badge/macOS%20%2F%20Linux-tests%20pass%2C%20not%20yet%20tried%20live-lightgrey)
 
 **A walkie-talkie for your coding agents.** Put on a headset and walk away from the keyboard: walkie tells you when a
 Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Every Claude Code
 session — VS Code tabs and terminals — plus Codex in VS Code.
+
+> **Built on Windows.** walkie is made and used every day on Windows 11 with VS Code. On macOS and Linux the whole test
+> suite passes in CI on every push, but nobody has run it there live yet. If you do, please
+> [open an issue](https://github.com/Arhitect-Nagual-Agent/walkie/issues) — what worked and what didn't.
 
 <p align="center">
   <a href="https://arhitect-nagual-agent.github.io/walkie/"><img src="docs/media/walkie.gif" width="800" alt="A live run in VS Code: «Hey Jarvis, how's it going?» — walkie sums up three Claude Code tabs and Codex in one breath: API asks whether to deploy, docs asks to push, web waits for permission to run its tests."></a>
