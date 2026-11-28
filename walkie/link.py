@@ -58,7 +58,10 @@ BRIDGE_TAKEN = "VS Code took it and said nothing"
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False  # a caller's open connection must not hold walkie's stop
-    allow_reuse_address = False  # on Windows SO_REUSEADDR lets another program bind the very same port
+    # On Windows SO_REUSEADDR lets another program bind the very same port, so the port is taken exclusively there. On
+    # Linux and macOS it only lets a restart get past connections still in TIME_WAIT — a second listener on the same
+    # address is refused either way — so it stays on.
+    allow_reuse_address = sys.platform != "win32"
 
     def server_bind(self) -> None:
         if sys.platform == "win32":
@@ -94,17 +97,20 @@ class Link:
         self._fronts = 0
         self._next_id = 0
         self._stopped = False
+        self._serving = False
         self._server = _Server(("127.0.0.1", port), self._handler())
         self.port = self._server.server_address[1]
 
     def start(self) -> None:
+        self._serving = True
         threading.Thread(target=self._server.serve_forever, name="link", daemon=True).start()
 
     def stop(self) -> None:
         with self._lock:
             self._stopped = True
             self._lock.notify_all()
-        self._server.shutdown()
+        if self._serving:  # shutdown() waits forever for a serving loop that never ran
+            self._server.shutdown()
         self._server.server_close()
 
     # --- what walkie asks: Claude Code sessions ---

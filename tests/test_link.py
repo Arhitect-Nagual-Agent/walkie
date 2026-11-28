@@ -170,6 +170,27 @@ def test_the_socket_is_exclusive_on_windows(link):
     assert link._server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) == 1
 
 
+def test_stopping_a_link_that_never_started_returns():
+    stopped = threading.Event()
+    idle = Link(0, TOKEN)
+    threading.Thread(target=lambda: (idle.stop(), stopped.set()), daemon=True).start()
+    assert stopped.wait(3)  # socketserver's shutdown() waits forever for a loop that never ran
+
+
+def test_walkie_comes_back_on_its_port_right_after_a_stop():
+    first = Link(0, TOKEN)
+    first.start()
+    port = first.port
+    for _ in range(5):  # refused requests: walkie closes first, leaving TIME_WAIT on its own port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/link/next")
+        conn.getresponse().read()
+        conn.close()
+    first.stop()
+    again = Link(port, TOKEN)  # a restart must not wait out TIME_WAIT
+    again.stop()
+
+
 def test_the_token_must_be_long_enough():
     with pytest.raises(ValueError):
         Link(0, "short")
