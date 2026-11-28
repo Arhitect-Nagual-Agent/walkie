@@ -15,6 +15,13 @@ ruff check .
 The plugin's and the bridge's contract tests need `node` on PATH (they're skipped otherwise): they run the
 JavaScript that signs requests and check it against Python, byte for byte.
 
+The plugin itself is tested inside Claude Code, against a fake walkie that checks every signature (Claude Code
+2.1.275 or newer):
+
+```bash
+claude plugin test plugin/walkie-link
+```
+
 ## Rules of the house
 
 - **A test first.** A bug fix starts with a test that fails for that bug. A feature starts with the test of what it
