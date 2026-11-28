@@ -14,6 +14,7 @@ import copy
 import json
 import os
 import shutil
+import stat
 import subprocess
 import time
 import zipfile
@@ -111,10 +112,16 @@ def write_settings(path: Path, folder: str, on: bool) -> Path | None:
     backup = path.with_name(f"{path.name}.bak-walkie-{time.strftime('%Y%m%d-%H%M%S')}")
     path.parent.mkdir(parents=True, exist_ok=True)
     had = path.exists()
+    # the settings may hold keys in «env»: the new file and the backup are as private as the file was (new: 0600)
+    private = stat.S_IMODE(path.stat().st_mode) if had else 0o600
     if had:
         shutil.copyfile(path, backup)
+        os.chmod(backup, private)
     fresh = path.with_name(path.name + ".new")
-    fresh.write_bytes((json.dumps(changed, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    fresh.unlink(missing_ok=True)
+    descriptor = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, private)
+    with os.fdopen(descriptor, "wb") as file:
+        file.write((json.dumps(changed, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     os.replace(fresh, path)  # a half-written settings file would break every Claude Code session
     return backup if had else None
 

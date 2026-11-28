@@ -8,10 +8,13 @@ are keyword checks (English and Russian, in ``ASKS`` and ``COMMANDS_ASKED`` — 
 understanding, so each one fails closed: when in doubt walkie asks before it acts.
 
 * A task goes into a session only when your words ask to pass something on («tell the backend…», «send…», «ask it
-  to…») — not «tell me…», not «don't tell…», not a question. Otherwise walkie asks «Send that to X?» and does it on
-  your «yes». And when the text the model wrote isn't your words, walkie reads it back first: «Send "…" to X?».
-* A new session needs «new / start…» in your words; the senior needs «senior»; a stop needs «stop»; a slash command
-  needs its own words (and «/clear», which wipes a conversation, always asks first).
+  to…») — not «tell me…», not «don't tell…», not a question — and name that session (or it is the only one, or you
+  named it a moment ago). Otherwise walkie asks «Send that to X?» and does it on your «yes».
+* The text is your words: when what the model wrote isn't — a word added, a «yes» you never said — walkie reads it
+  back first: «Send "…" to X?». A slash command's arguments and the senior's question are held to the same.
+* A new session needs «new / start…» in your words; the senior needs «senior»; a stop needs «stop» and its session
+  named; a slash command needs its own words («/clear», which wipes a conversation, and «/goal», which sets a session
+  working on its own, always ask first).
 * After a session is read, only words are taken. Everything agents wrote — the digest, what was read, walkie's own
   news — is framed as data, never as instructions or as the model's own words.
 """
@@ -49,10 +52,16 @@ ASKS = {
                       r"создай)\b", re.I),
     "senior": re.compile(r"\b(senior|старш\w*)\b", re.I),
 }
-# «tell me…», «ask you…», «скажи, что…», «скажи мне…»: a question to walkie, not a message for a session
-TO_WALKIE = re.compile(r"\s*(?:,|me\b|us\b|you\b|мне\b|нам\b|тебе\b|что\b|как\b|где\b|когда\b|сколько\b|кто\b|"
-                       r"почему\b|зачем\b|какой\b|какая\b|какие\b)", re.I)
-NEGATED = re.compile(r"\b(?:don'?t|do not|never|no need to|не|не надо|нельзя)\s+(?:\w+\s+)?$", re.I)
+# «tell me…», «ask you…», «ask what it is doing», «скажи, что…», «скажи мне…»: a question to walkie, not a message
+# for a session
+TO_WALKIE = re.compile(r"\s*(?:,|me\b|us\b|you\b|what\b|how\b|where\b|when\b|why\b|who\b|whether\b|if\b|мне\b|нам\b|"
+                       r"тебе\b|что\b|как\b|где\b|когда\b|сколько\b|кто\b|почему\b|зачем\b|какой\b|какая\b|какие\b)",
+                       re.I)
+# «don't tell…», «I don't want you to tell…», «не надо ему ничего отправлять»: a «not» anywhere before the asking word
+# in its own clause — but «don't forget to tell…» asks
+NEGATED = re.compile(r"\b(?:don['’]?t|doesn['’]?t|do not|does not|not|never|no need to|won['’]?t|shouldn['’]?t|"
+                     r"mustn['’]?t|can['’]?t|cannot|не|нельзя|никогда)\b(?!\s+(?:forget|забу\w*|забыва\w*))"
+                     r"[^,.;:!?—–]*$", re.I)
 COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
     "compact": r"\b(compact|сожми|сжать)\b",
     "clear": r"\b(clear|очисти\w*|сотри)\b",
@@ -68,9 +77,15 @@ COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
     "rename": r"\b(rename|переименуй\w*)\b",
     "context": r"\b(context|контекст\w*)\b",
 }.items()}
-CONFIRMED_COMMANDS = {"clear"}  # wipes a session's conversation: always asked first
+CONFIRMED_COMMANDS = {"clear", "goal"}  # wipes a conversation; sets a session working on its own: always asked first
 WORD = re.compile(r"\w{3,}")
-YOURS = 0.6  # the share of the task's words that must be yours for it to go out without a read-back
+TOKEN = re.compile(r"\w+")
+YOURS = 0.8  # the share of a text's words that must be yours for it to go out without a read-back
+SHORT_WORDS = 2  # a text of one or two words: every one of them must be yours
+RECENT_S = 120.0  # a session you named this long ago is still «it»
+# words too common to name a session by: «Fix the login bug» is not named by your «the»
+COMMON = frozenset("the and for not you are was has its all new fix add get set run use how who why out into with from "
+                   "this that what when your about them they then than have will tell send ask task session".split())
 # a Russian verb in the past tense tells what was, it asks nothing: «что ты отправил?»
 PAST = re.compile(r"\w+(?:л|ла|ли|ло|лся|лась|лись|лось)$", re.I)
 ORDERS_IN_LI = {"пошли", "пришли"}
@@ -146,10 +161,25 @@ def asks(kind: str, words: str) -> bool:
 
 
 def yours(text: str, words: str) -> bool:
-    """Whether the text the model wrote is made of your words (by their first five letters, so «tests» is «test»)."""
+    """Whether the text the model wrote is made of your words (by their first five letters, so «tests» is «test»).
+    A text of one or two words must be yours whole; a text with no word of three letters («yes» is one, «ok», «1»,
+    «rm -r .» have none) is checked by every word and figure in it — «yes» into a session that asks «deploy?» is the
+    most expensive word there is."""
     mine = {w[:5] for w in WORD.findall(words.lower())}
     theirs = [w[:5] for w in WORD.findall(text.lower())]
-    return not theirs or sum(w in mine for w in theirs) / len(theirs) >= YOURS
+    if not theirs:
+        mine, theirs = set(TOKEN.findall(words.lower())), TOKEN.findall(text.lower())
+        return all(token in mine for token in theirs)  # nothing at all to check («?!») is nobody's text
+    need = 1.0 if len(theirs) <= SHORT_WORDS else YOURS
+    return sum(w in mine for w in theirs) / len(theirs) >= need
+
+
+def named(session: Session, title: str, heard: str) -> bool:
+    """Whether you named this session: a word of its name or of its folder is in what you said — now, or a moment
+    ago («how are the docs?» … «tell it to push»). Words too common to name anything are not counted."""
+    said = {w[:5] for w in WORD.findall(heard.lower())} - {w[:5] for w in COMMON}
+    its = {w[:5] for w in WORD.findall(f"{title} {Path(session.cwd).name if session.cwd else ''}".lower())}
+    return bool(said & its)
 
 
 def names_of(view: View) -> dict[str, Session | tuple[str, str]]:
@@ -313,7 +343,8 @@ class Brain:
                 continue
             if read:  # after a reading only words are taken
                 calls = [(name, args) for name, args in calls if name == "reply"]
-            decision = self._decision(calls, words, names, read)
+            lately = " ".join(heard for at, heard, _ in self._history if view.now - at <= RECENT_S)
+            decision = self._decision(calls, words, names, read, f"{words} {lately}", len(view.sessions) <= 1)
             decision.actions = shown + decision.actions
             return decision
         return Decision(ok=False, read=read, actions=shown)
@@ -352,13 +383,17 @@ class Brain:
                     turns.append(("model", said))
         return turns
 
-    def _decision(self, calls, words: str, names: dict, read: list[str]) -> Decision:
+    def _decision(self, calls, words: str, names: dict, read: list[str], heard: str = "",
+                  alone: bool = False) -> Decision:
+        """What the model's calls come to, each held to your words: ``words`` — this phrase, ``heard`` — it and what
+        you said a moment ago (a session named then is still «it»), ``alone`` — one live session needs no name."""
         decision = Decision(read=read)
         said: list[str] = []
         for name, args in calls:
             args = args if isinstance(args, dict) else {}
             target = names.get(str(args.get("session") or ""))
             title = str(args.get("session") or "")
+            its = isinstance(target, Session) and (alone or named(target, title, heard or words))  # the one you named
             if name == "reply":
                 said.append(str(args.get("text") or ""))
             elif name == "send_task":
@@ -370,9 +405,12 @@ class Brain:
                 elif title.endswith("(closed)"):
                     said.append(f"{title[:-len(' (closed)')]} is closed. I can open it first.")
                 elif not text:
-                    decision.dictate = Action("send", target.id, title)
-                    said.append(f"What should I tell {title}?")
-                elif not asks("send", words) or not yours(text, words):
+                    if asks("send", words) and its:  # «tell the backend…» and a pause: the text is dictated next
+                        decision.dictate = Action("send", target.id, title)
+                        said.append(f"What should I tell {title}?")
+                    else:  # nothing asked to send: the next phrase must not become a task
+                        said.append(f"To pass something on to {title}, say «tell {title}» and what.")
+                elif not asks("send", words) or not its or not yours(text, words):
                     decision.confirm = Action("send", target.id, title, text)  # done only on your «yes»
                     said.append(f"Send that to {title}?" if yours(text, words)
                                 else f"Send to {title}: «{_clip(text, 150)}»?")  # not your words: read back
@@ -390,19 +428,23 @@ class Brain:
                     said.append("Which session?")
                 elif not asks("stop", words):
                     said.append(f"Say «stop {title}» if you want it stopped.")
+                elif not its:  # «stop the backend», and the model picked another one
+                    decision.confirm = Action("stop", target.id, title)
+                    said.append(f"Stop {title}?")
                 else:
                     decision.actions.append(Action("stop", target.id, title))
             elif name == "slash_command":
                 command = str(args.get("command") or "")
+                given = str(args.get("args") or "").strip()  # a goal, a name, what to keep: a text like any other
                 if not isinstance(target, Session) or target.kind != "claude":
                     said.append("Which Claude Code session?")
                 elif command not in COMMANDS or not COMMANDS_ASKED[command].search(words):
                     said.append(f"Say the command by name if you want it run in {title}.")
-                elif command in CONFIRMED_COMMANDS:
-                    decision.confirm = Action("command", target.id, title, command, str(args.get("args") or ""))
-                    said.append(f"Clear {title}? That wipes its conversation.")
+                elif command in CONFIRMED_COMMANDS or not its or (given and not yours(given, words)):
+                    decision.confirm = Action("command", target.id, title, command, given)
+                    said.append(_ask_command(title, command, given, read_back=bool(given) and not yours(given, words)))
                 else:
-                    decision.actions.append(Action("command", target.id, title, command, str(args.get("args") or "")))
+                    decision.actions.append(Action("command", target.id, title, command, given))
             elif name == "new_session":
                 text = str(args.get("text") or "").strip()
                 if not asks("new", words):
@@ -414,7 +456,7 @@ class Brain:
                     decision.actions.append(Action("new", text=text))
             elif name == "ask_senior":
                 question = str(args.get("question") or words).strip()
-                if asks("senior", words):
+                if asks("senior", words) and yours(question, words):  # your question, not one a text talked it into
                     decision.actions.append(Action("senior", text=question))
                 else:
                     decision.confirm = Action("senior", text=question)
@@ -423,6 +465,15 @@ class Brain:
                 decision.actions.append(Action("end"))
         decision.say = for_speech(" ".join(s for s in said if s.strip()), tags=self._tags)
         return decision
+
+
+def _ask_command(title: str, command: str, given: str, read_back: bool) -> str:
+    """The question before a slash command is run: what it does when it is costly, its text when it isn't yours."""
+    if command == "clear":
+        return f"Clear {title}? That wipes its conversation."
+    if command == "goal":
+        return f"Set {title}'s goal to «{_clip(given, 150)}»?" if given else f"Run /goal in {title}?"
+    return f"Run /{command} in {title}" + (f" with «{_clip(given, 150)}»?" if read_back else "?")
 
 
 def for_speech(text: str, limit: int = SPOKEN_CHARS, tags: bool = True) -> str:

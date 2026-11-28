@@ -65,6 +65,17 @@ def test_a_bearer_token_or_a_wrong_key_gets_nothing(link):
     assert plugin(link, "GET", "/link/next", token="u" * 64)[0] == 401
 
 
+def test_a_time_that_is_no_number_is_refused_not_crashed_on(link):
+    # «²» is a digit to str.isdigit() and no number to int(): the request died in a traceback, with no answer at all
+    conn = http.client.HTTPConnection("127.0.0.1", link.port, timeout=5)
+    conn.putrequest("GET", "/link/next")
+    for name, value in (("x-walkie-session", "s1"), ("x-walkie-ts", "²"), ("x-walkie-nonce", "0" * 32),
+                        ("authorization", "Walkie " + "0" * 64)):
+        conn.putheader(name, value.encode("latin-1"))
+    conn.endheaders()
+    assert conn.getresponse().status == 401
+
+
 def test_a_replayed_or_stale_plugin_request_is_refused(link):
     plugin(link, "POST", "/link/hello", {})
     nonce = secrets.token_hex(16)

@@ -162,7 +162,8 @@ class Config:
         native = Path.home() / ".local" / "bin" / exe
         if native.is_file():
             return str(native)
-        bundled = sorted((Path.home() / ".vscode" / "extensions").glob(f"anthropic.claude-code-*/resources/native-binary/{exe}"))
+        bundled = sorted((Path.home() / ".vscode" / "extensions").glob(f"anthropic.claude-code-*/resources/native-binary/{exe}"),
+                         key=_version)  # by number: as text «2.1.99» comes after «2.1.332»
         return str(bundled[-1]) if bundled else None
 
     @property
@@ -183,18 +184,35 @@ class Config:
                 return kept
         except OSError:
             pass
-        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         token = secrets.token_hex(32)
         path.unlink(missing_ok=True)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            file.write(token)
+        write_private(self.private_home() / "link.token", token)
         return token
+
+    def private_home(self) -> Path:
+        """walkie's folder, yours alone: it holds the token and the file with your keys. Made that way, and made so
+        again when something less careful made it first (macOS, Linux; on Windows your profile folder is)."""
+        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "posix":
+            os.chmod(self.home, 0o700)
+        return self.home
 
     def write_port(self, port: int) -> None:
         """Where walkie listens, for the plugin and the bridge to find it (they read it next to the token)."""
-        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (self.home / "link.port").write_text(str(port), encoding="utf-8")
+        (self.private_home() / "link.port").write_text(str(port), encoding="utf-8")
+
+
+def write_private(path: Path, text: str) -> None:
+    """A new file only you can read — created that way, not tightened afterwards. Fails if it is there already."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(text)
+
+
+def _version(path: Path) -> tuple[int, ...]:
+    """The version in «anthropic.claude-code-2.1.332-win32-x64», to sort by."""
+    found = re.search(r"claude-code-(\d+(?:\.\d+)*)", str(path))
+    return tuple(int(part) for part in found.group(1).split(".")) if found else ()
 
 
 def mask(secret: str) -> str:

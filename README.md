@@ -181,10 +181,12 @@ do what they're best at: the senior is Claude Code on Opus. Reproduce it on your
 **Checks live in code, not in the prompt.** A small model forgets a rule; code doesn't. They are keyword checks
 (English and Russian), not understanding, so each one fails closed — when in doubt, walkie asks:
 
-- A task goes out only when your words ask to pass something on — not "tell me…", not "don't tell…", not a question.
-  Otherwise: "Send that to Backend?" And when the text the model wrote isn't your own words, walkie reads it back.
+- A task goes out only when your words ask to pass something on — not "tell me…", not "don't tell…", not a question —
+  and name the session (or it's the only one, or you named it a moment ago). Otherwise: "Send that to Backend?"
+- The text must be your own words: when the model's text isn't — a word added, or a "yes" you never said — walkie
+  reads it back first. The same goes for a slash command's arguments and for the question to the senior.
 - A new session needs "new/start" in your words, the senior needs "senior", a stop needs "stop", a slash command its
-  own name; "/clear" always asks first.
+  own name; "/clear" and "/goal" always ask first.
 - Whatever agents wrote — transcripts, tab names, walkie's own news — reaches the model framed as data. After it
   reads a session, the model may only talk.
 
@@ -255,10 +257,14 @@ What leaves your machine:
 - **Nothing else.** The wake word, the transcripts, the token and the senior's notes stay on your disk.
 
 On your machine: the link listens on `127.0.0.1` only, bound exclusively; every request and answer is signed with a
-token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux) that never goes on the wire. The
-plugin never types — it hands Claude Code your prompt. The senior reads only your live sessions' folders and
+token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux, like `config.env` with your keys)
+that never goes on the wire. That token is the right to put prompts into your sessions as you: any program running
+as you can read it — your agents included. The plugin never types — it hands Claude Code your prompt. The senior reads only your live sessions' folders and
 transcripts, never your home folder, with a denylist of key-file names (`.env`, `*.pem`, `.ssh/`,
-`.credentials.json`, `auth.json`, …).
+`.credentials.json`, `auth.json`, …). A link inside a project that points outside it is not followed: Claude Code
+resolves it and refuses (checked with a junction on Windows).
+
+How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md).
 
 ## Limitations
 
