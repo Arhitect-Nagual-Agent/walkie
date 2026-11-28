@@ -277,6 +277,15 @@ def test_news_formats():
     assert news_of(Event("done", plain, 300)) == "Codex is done."
 
 
+def test_a_question_with_a_path_in_it_is_said_whole_and_without_the_path():
+    # the video's VS Code run, 28.11: «docs is waiting for you: git)?» — the question was cut at the dot in «docs.git»
+    asks = Session(id="d", title="docs", last_text="The docs are committed as 1a2a074 in api.md.\n\n"
+                   "**Should I push `main` to `origin` (`C:\\walkie-demo\\remotes\\docs.git`)?**")
+    assert news_of(Event("waiting", asks, 30)) == "docs is waiting for you: **Should I push `main` to `origin`?**"
+    done = Session(id="a", title="api", last_text="Pagination is in app.py now. All 11 tests pass.")
+    assert news_of(Event("done", done, 300)) == "api is done: Pagination is in app.py now."
+
+
 def test_the_call_itself_is_not_part_of_your_words():
     assert without_name("Hey, Jarvis. Tell the backend to run the tests.", "Jarvis") == "Tell the backend to run the tests."
     assert without_name("jarvis how's it going", "Jarvis") == "How's it going"

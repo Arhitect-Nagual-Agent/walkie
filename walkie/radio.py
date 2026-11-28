@@ -58,7 +58,11 @@ _YES_WORD = r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|send it|go ahead|go|да|а
 _POLITE = r"(?:please|thanks|thank you|now|пожалуйста|спасибо|сейчас)"
 YES = re.compile(rf"^\W*{_YES_WORD}(?:\W+(?:{_YES_WORD}|{_POLITE}))*\W*$", re.I)
 CANCEL = re.compile(r"^\W*(?:no|nope|cancel|never ?mind|forget it|нет|отмена|не надо|забей)\b", re.I)
-SENTENCE = re.compile(r"[^.!?]*[.!?]")
+# A sentence ends at «.», «!» or «?» followed by a space or the end — not at the dot of «api.md» or «docs.git» (the
+# video's VS Code run, 28.11: «docs is waiting for you: git)?»); markdown closing it stays with it
+SENTENCE = re.compile(r"(?:[^.!?]|[.!?]+(?![\s*_)\]\"'»”]|$))*[.!?]+[*_)\]\"'»”]*")
+# a file path in code, with the parentheses around it: not something to read out loud
+SPOKEN_PATH = re.compile(r"\s*\(\s*`[^`]*[\\/][^`]*`\s*\)|\s*`[^`]*[\\/][^`]*`")
 ACK, FILLER = "Yes?", "One sec."
 NO_BRAIN = "My brain isn't answering right now, so I did nothing."
 DEAF = "I couldn't hear that — the speech recognition failed. Say it again?"
@@ -399,9 +403,9 @@ def without_name(words: str, name: str) -> str:
 def news_of(event: Event) -> str:
     """What to say when a session changed: «Backend is done: All tests pass.» / «Docs is waiting for you: Push?»"""
     title = event.session.title or ("Codex" if event.session.kind == "codex" else "A session")
-    text = " ".join(event.session.last_text.split())
+    text = " ".join(SPOKEN_PATH.sub("", event.session.last_text).split())
     if event.kind == "waiting":
-        asked = [s.strip() for s in SENTENCE.findall(text) if s.strip().endswith("?")]
+        asked = [s.strip() for s in SENTENCE.findall(text) if s.strip().rstrip("*_)]\"'»”").endswith("?")]
         question = asked[-1] if asked else ""
         return f"{title} is waiting for you" + (f": {question[:160]}" if question else ".")
     first = next((s.strip() for s in SENTENCE.findall(text) if s.strip()), "")
