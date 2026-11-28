@@ -86,25 +86,14 @@ yet — reports welcome.
 Install walkie for me from https://github.com/Arhitect-Nagual-Agent/walkie — follow its AGENTS.md.
 ```
 
-**Or by hand** (macOS / Linux):
+**Or yourself, in two commands** (Python 3.10+, with [pipx](https://pipx.pypa.io) or [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-git clone https://github.com/Arhitect-Nagual-Agent/walkie && cd walkie
-python3 -m venv .venv && . .venv/bin/activate          # Linux: sudo apt install libportaudio2 first
-pip install -e .
-walkie setup      # wake-word models, the Claude Code plugin, the VS Code bridge, ~/.walkie/config.env
+pipx install git+https://github.com/Arhitect-Nagual-Agent/walkie    # or: uv tool install git+https://github.com/Arhitect-Nagual-Agent/walkie
+walkie setup      # wake-word models, the Claude Code plugin, the VS Code bridge — then it asks for your two keys
 ```
 
-Windows (PowerShell):
-
-```powershell
-git clone https://github.com/Arhitect-Nagual-Agent/walkie; cd walkie
-py -3 -m venv .venv; .venv\Scripts\Activate.ps1
-pip install -e .
-walkie setup
-```
-
-Put your two keys into `~/.walkie/config.env`, then:
+Linux: `sudo apt install libportaudio2` first. Then:
 
 ```bash
 walkie doctor          # keys, audio, models, Claude Code, the plugin, the bridge (--json for agents)
@@ -112,6 +101,10 @@ walkie say "Hello"     # your voice and your speaker, in one go
 walkie status          # what walkie sees in your sessions right now — no keys, no audio
 walkie run             # "Hey Jarvis…"
 ```
+
+To hack on it, from a clone: `git clone https://github.com/Arhitect-Nagual-Agent/walkie && cd walkie`, a venv,
+`pip install -e ".[dev]"`, `pytest`. The keys live in `~/.walkie/config.env` (only you can read it); `walkie setup`
+asks for the missing ones, or write them there yourself.
 
 Sessions you open after `walkie setup` load the plugin; restart the ones already open. On macOS, allow the
 microphone for your terminal app (System Settings → Privacy & Security → Microphone) — without it the mic is silent.

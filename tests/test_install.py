@@ -62,6 +62,73 @@ def test_new_settings_are_private(tmp_path: Path):
     assert mode(settings) == 0o600
 
 
+def setup_home(tmp_path: Path, monkeypatch) -> Path:
+    home = tmp_path / "w"
+    monkeypatch.setenv("WALKIE_HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    for name in ("ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "WALKIE_LLM_URL", "WALKIE_LLM_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
+    return home
+
+
+def test_setup_asks_for_the_two_keys_and_never_shows_them(tmp_path: Path, monkeypatch, capsys):
+    # one line to install, then `walkie setup` answers the rest: nobody has to open a file to paste a key
+    from walkie.__main__ import main
+    from walkie.config import read_env_file
+
+    home = setup_home(tmp_path, monkeypatch)
+    answers = iter(["el-secret-123", "gm-secret-456"])
+    monkeypatch.setattr("walkie.__main__._interactive", lambda: True)
+    monkeypatch.setattr("walkie.__main__.getpass.getpass", lambda prompt="": next(answers))
+    assert main(["setup", "--no-plugin", "--no-bridge"]) == 0
+    values = read_env_file(home / "config.env")
+    assert values["ELEVENLABS_API_KEY"] == "el-secret-123" and values["GEMINI_API_KEY"] == "gm-secret-456"
+    text = (home / "config.env").read_text(encoding="utf-8")
+    assert "# ElevenLabs: speech-to-text" in text and text.count("ELEVENLABS_API_KEY=") == 1  # put in place, not appended
+    out = capsys.readouterr().out
+    assert "secret" not in out and "config.env" in out
+
+
+def test_setup_asks_nothing_of_an_agent_or_for_a_key_already_there(tmp_path: Path, monkeypatch):
+    from walkie.__main__ import main
+
+    home = setup_home(tmp_path, monkeypatch)
+    monkeypatch.setattr("walkie.__main__._interactive", lambda: False)  # an agent's shell: it writes the file itself
+    monkeypatch.setattr("walkie.__main__.getpass.getpass", lambda prompt="": pytest.fail("asked an agent"))
+    assert main(["setup", "--no-plugin", "--no-bridge"]) == 0
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "from-env")
+    monkeypatch.setenv("GEMINI_API_KEY", "from-env")
+    monkeypatch.setattr("walkie.__main__._interactive", lambda: True)
+    assert main(["setup", "--no-plugin", "--no-bridge"]) == 0  # both keys known: nothing asked
+    assert "from-env" not in (home / "config.env").read_text(encoding="utf-8")
+
+
+def test_an_empty_answer_skips_the_key(tmp_path: Path, monkeypatch):
+    from walkie.__main__ import main
+    from walkie.config import read_env_file
+
+    home = setup_home(tmp_path, monkeypatch)
+    answers = iter(["", "gm-secret-456"])
+    monkeypatch.setattr("walkie.__main__._interactive", lambda: True)
+    monkeypatch.setattr("walkie.__main__.getpass.getpass", lambda prompt="": next(answers))
+    assert main(["setup", "--no-plugin", "--no-bridge"]) == 0
+    values = read_env_file(home / "config.env")
+    assert values["ELEVENLABS_API_KEY"] == "" and values["GEMINI_API_KEY"] == "gm-secret-456"
+
+
+def test_a_value_is_set_in_place_and_the_rest_of_the_file_stays(tmp_path: Path):
+    from walkie.config import read_env_file, set_value
+
+    path = tmp_path / "config.env"
+    path.write_text("# keys\nA=1\n# B=commented\nC=3  # note\n", encoding="utf-8")
+    set_value(path, "C", "three")
+    set_value(path, "B", "two words # and a hash")
+    set_value(path, "D", "4")
+    assert read_env_file(path) == {"A": "1", "B": "two words # and a hash", "C": "three", "D": "4"}
+    assert path.read_text(encoding="utf-8").startswith("# keys\nA=1\n")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_the_file_for_your_keys_and_its_folder_are_private(tmp_path: Path, monkeypatch):
     from walkie.__main__ import main

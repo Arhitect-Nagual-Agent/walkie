@@ -202,6 +202,27 @@ class Config:
         (self.private_home() / "link.port").write_text(str(port), encoding="utf-8")
 
 
+def set_value(path: Path, key: str, value: str) -> None:
+    """``KEY=value`` in the settings file: the key's line replaced where it is, else added at the end; every other
+    line — the notes around it — stays. The file is yours alone, like the token, and is never half-written."""
+    path = Path(path)
+    quoted = f'"{value}"' if re.search(r"[\s#'\"]", value) else value
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        lines = []
+    own = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    found = next((i for i, line in enumerate(lines) if own.match(line)), None)
+    if found is None:
+        lines.append(f"{key}={quoted}")
+    else:
+        lines[found] = f"{key}={quoted}"
+    fresh = path.with_name(path.name + ".new")
+    fresh.unlink(missing_ok=True)
+    write_private(fresh, "\n".join(lines) + "\n")
+    os.replace(fresh, path)
+
+
 def write_private(path: Path, text: str) -> None:
     """A new file only you can read — created that way, not tightened afterwards. Fails if it is there already."""
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

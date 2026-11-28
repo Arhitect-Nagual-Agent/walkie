@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import logging
 import logging.handlers
@@ -21,7 +22,7 @@ import time
 from pathlib import Path
 
 from walkie import __version__
-from walkie.config import Config, ConfigError, mask, write_private
+from walkie.config import Config, ConfigError, mask, set_value, write_private
 
 log = logging.getLogger("walkie")
 
@@ -158,9 +159,38 @@ def do_setup(config: Config, args) -> int:
     env_file = config.private_home() / "config.env"
     if not env_file.exists():
         write_private(env_file, EXAMPLE_ENV)  # it will hold your keys: yours alone from its first byte
+    asked = ask_keys(config, env_file) if _interactive() else 0
+    missing = [name for name, value in (("ELEVENLABS_API_KEY", config.elevenlabs_key),
+                                        ("GEMINI_API_KEY", config.gemini_key or config.llm_url)) if not value]
+    if asked:
+        print(f"Keys: saved to {env_file} (only you can read it).")
+    if len(missing) > asked:
         print(f"Settings: {env_file} — put your keys there.")
     print("Then: `walkie doctor`, and `walkie run`.")
     return 0
+
+
+def _interactive() -> bool:
+    """A person at a terminal — not an agent's shell, which writes the keys into the file itself."""
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def ask_keys(config: Config, env_file: Path) -> int:
+    """Asks for the keys that are missing, without showing what is typed; Enter skips one. Returns how many it
+    saved."""
+    saved = 0
+    wanted = (("ELEVENLABS_API_KEY", config.elevenlabs_key,
+               "ElevenLabs API key — speech in and out (https://elevenlabs.io/app/settings/api-keys)"),
+              ("GEMINI_API_KEY", config.gemini_key or config.llm_url,
+               "Gemini API key — the fast brain, the free tier works (https://aistudio.google.com/apikey)"))
+    for name, have, what in wanted:
+        if have:
+            continue
+        typed = getpass.getpass(f"{what}\n  paste it (hidden; Enter to skip): ").strip()
+        if typed:
+            set_value(env_file, name, typed)
+            saved += 1
+    return saved
 
 
 def doctor(config: Config, args) -> int:
