@@ -150,3 +150,60 @@ def test_doctor_shows_a_broken_setting_instead_of_crashing(tmp_path: Path, monke
     monkeypatch.setenv("WALKIE_HOME", str(tmp_path))
     assert main(["doctor"]) == 1
     assert "WALKIE_PORT" in capsys.readouterr().out
+
+
+def test_status_shows_closed_sessions_and_codex_threads(tmp_path: Path, monkeypatch, capsys):
+    # the first command anyone tries — no keys, no audio. The review of 28.11: it crashed («'Session' object is not
+    # iterable») on any machine with a session closed in the last two days or a Codex thread
+    import os
+    import time
+
+    from walkie.__main__ import main
+
+    claude, codex = tmp_path / "claude", tmp_path / "codex"
+    project = claude / "projects" / "C--work-api"
+    project.mkdir(parents=True)
+    transcript = project / "11111111-1111-1111-1111-111111111111.jsonl"
+    lines = [{"type": "user", "timestamp": "2026-11-28T02:00:00Z", "cwd": "/work/api",
+              "message": {"role": "user", "content": "add pagination"}},
+             {"type": "assistant", "timestamp": "2026-11-28T02:01:00Z",
+              "message": {"content": [{"type": "text", "text": "Done."}], "stop_reason": "end_turn"}}]
+    transcript.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+    ten_hours_ago = time.time() - 10 * 3600  # not live any more, closed within the two days
+    os.utime(transcript, (ten_hours_ago, ten_hours_ago))
+    codex.mkdir()
+    (codex / "session_index.jsonl").write_text(
+        json.dumps({"id": "t-1", "thread_name": "Price update", "updated_at": "2026-11-28T03:00:00Z"}) + "\n",
+        encoding="utf-8")
+    for name, value in (("WALKIE_HOME", tmp_path / "w"), ("CLAUDE_CONFIG_DIR", claude), ("CODEX_HOME", codex)):
+        monkeypatch.setenv(name, str(value))
+
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "«add pagination (closed)»" in out and "«Codex: Price update»" in out
+
+
+def test_the_newest_claude_inside_vs_code_is_taken_by_its_number(tmp_path: Path, monkeypatch):
+    exe = "claude.exe" if sys.platform == "win32" else "claude"
+    for version in ("2.1.99", "2.1.332", "2.1.4"):  # as text «2.1.99» sorts last; as a version 2.1.332 is the newest
+        bundled = tmp_path / ".vscode" / "extensions" / f"anthropic.claude-code-{version}-x" / "resources" / "native-binary"
+        bundled.mkdir(parents=True)
+        (bundled / exe).write_text("", encoding="utf-8")
+    monkeypatch.setattr("walkie.config.shutil.which", lambda name: None)
+    monkeypatch.setattr("walkie.config.Path.home", lambda: tmp_path)
+    assert "claude-code-2.1.332-x" in Config.load({"WALKIE_HOME": str(tmp_path / "w")}).claude_exe()
+
+
+def test_a_taken_port_is_said_plainly(tmp_path: Path, monkeypatch, capsys):
+    import walkie.__main__ as cli
+
+    def taken(config):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
+    monkeypatch.setattr(cli, "build", taken)
+    assert cli.main(["run"]) == 2
+    assert "already running" in capsys.readouterr().out
