@@ -1,6 +1,6 @@
 {
   "name": "walkie-link",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The walkie link inside each Claude Code session: takes spoken tasks, stops and slash commands from walkie on this computer, and tells it when a turn starts, ends or waits for your permission.",
   "author": { "name": "Konstantin_Arhitect" },
   "homepage": "https://github.com/Arhitect-Nagual-Agent/walkie",

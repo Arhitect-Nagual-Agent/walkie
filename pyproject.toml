@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "walkie-agents"
-version = "0.1.1"
+version = "0.1.2"
 description = "A walkie-talkie for your coding agents: hear which Claude Code session, or your Codex thread, is done or waiting for you — and answer by voice."
 readme = "README.md"
 requires-python = ">=3.10"
