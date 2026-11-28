@@ -86,8 +86,9 @@ COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
 CONFIRMED_COMMANDS = {"clear", "goal"}  # wipes a conversation; sets a session working on its own: always asked first
 WORD = re.compile(r"\w{3,}")
 TOKEN = re.compile(r"\w+")
-YOURS = 0.8  # the share of a text's words that must be yours for it to go out without a read-back
-SHORT_WORDS = 2  # a text of one or two words: every one of them must be yours
+# the small words a model joins your words with: not words of its own. No «no», «not», «не», «нет» among them
+JOINING = frozenset("a an the to of in on at for and or it its is be as by with that this then so please "
+                    "в во на и с со по к ко а о об что это же бы".split())
 RECENT_S = 120.0  # a session you named this long ago is still «it»…
 # …when you say «it»: the words that point back at a session named before
 REFERS = re.compile(r"\b(it|its|him|her|them|they|that one|this one|the same one|ему|ей|им|его|её|ее|их|него|неё|нее|"
@@ -184,17 +185,15 @@ def asks_command(command: str, words: str) -> bool:
 
 
 def yours(text: str, words: str) -> bool:
-    """Whether the text the model wrote is made of your words (by their first five letters, so «tests» is «test»).
-    A text of one or two words must be yours whole; a text with no word of three letters («yes» is one, «ok», «1»,
-    «rm -r .» have none) is checked by every word and figure in it — «yes» into a session that asks «deploy?» is the
-    most expensive word there is."""
-    mine = {w[:5] for w in WORD.findall(words.lower())}
-    theirs = [w[:5] for w in WORD.findall(text.lower())]
-    if not theirs:
-        mine, theirs = set(TOKEN.findall(words.lower())), TOKEN.findall(text.lower())
-        return all(token in mine for token in theirs)  # nothing at all to check («?!») is nobody's text
-    need = 1.0 if len(theirs) <= SHORT_WORDS else YOURS
-    return sum(w in mine for w in theirs) / len(theirs) >= need
+    """Whether the text the model wrote is made of your words: every word and figure of it, by its first five letters
+    («tests» is «test»), but for the small words a model joins them with («the», «to», «и», «в»). One word changed
+    is not your text — «deploy to production» for your «deploy to staging», «no deploy» for your «deploy» (the review
+    of the docs, 28.11: with four words in five enough, and words under three letters not looked at, both went out).
+    «yes» into a session that asks «deploy?» is the most expensive word there is; a text with nothing in it to check
+    («?!») is nobody's."""
+    mine = {w[:5] for w in TOKEN.findall(words.lower())}
+    theirs = [w[:5] for w in TOKEN.findall(text.lower()) if w not in JOINING]
+    return bool(theirs) and all(w in mine for w in theirs)
 
 
 def named(session: Session, title: str, heard: str) -> bool:

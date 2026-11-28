@@ -168,3 +168,27 @@ def test_a_slash_command_is_not_run_on_a_question_or_a_no(words):
 def test_a_slash_command_asked_politely_still_runs():
     b, _ = brain(calls(("slash_command", {"session": "Backend API", "command": "compact", "args": ""})))
     assert done(b.decide("can you compact the backend?", view())) == [("command", "Backend API", "compact", "")]
+
+
+# --- one changed word is not your text (the review of the docs, 28.11) --------------------------------------------------
+
+@pytest.mark.parametrize("text, words", [
+    ("run the tests and deploy to production", "tell the backend to run the tests and deploy to staging"),
+    ("no deploy", "tell the backend to deploy"),
+    ("deploy it now and skip the tests", "tell the backend to deploy it now and run the tests"),
+    ("?!", "tell docs something"),
+])
+def test_one_word_not_yours_makes_the_text_not_yours(text, words):
+    assert not yours(text, words)
+
+
+@pytest.mark.parametrize("text, words", [
+    ("add tests for pagination", "tell the backend to add tests for pagination"),
+    ("not yet, first add a line about pagination to the README",
+     "Tell API: not yet — first add a line about pagination to the README."),
+    ("push it", "tell docs to push"),  # a joining word the model adds is no word of its own
+    # «напиши» for your «написать» is read back: Russian verbs change inside their first five letters (0.2.0: languages)
+    ("напиши тесты к пагинации", "скажи бэкенду: напиши тесты и к пагинации тоже"),
+])
+def test_your_words_joined_by_small_ones_are_yours(text, words):
+    assert yours(text, words)
