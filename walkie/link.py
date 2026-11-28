@@ -198,7 +198,8 @@ class Link:
         """Who a request comes from (the ``who`` header) — if it is signed under the token, fresh and new; else None."""
         ident, ts = headers.get(who) or "", headers.get("x-walkie-ts") or ""
         nonce, given = headers.get("x-walkie-nonce") or "", headers.get("authorization") or ""
-        if not (0 < len(ident) <= 200 and ts.isdigit() and NONCE.fullmatch(nonce) and given.startswith("Walkie ")):
+        if not (0 < len(ident) <= 200 and ts.isascii() and ts.isdigit() and len(ts) <= 20 and NONCE.fullmatch(nonce)
+                and given.startswith("Walkie ")):  # «²» is a digit to isdigit() and no number to int()
             return None
         if abs(time.time() * 1000 - int(ts)) > SKEW_S * 1000:
             return None

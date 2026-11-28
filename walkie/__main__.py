@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from walkie import __version__
-from walkie.config import Config, ConfigError, mask
+from walkie.config import Config, ConfigError, mask, write_private
 
 log = logging.getLogger("walkie")
 
@@ -112,7 +112,15 @@ def run(config: Config, args) -> int:
     if problems:
         print("\n".join(problems))
         return 2
-    radio, link = build(config)
+    try:
+        radio, link = build(config)
+    except OSError as error:  # the port is taken: said plainly, not as a traceback
+        print(f"walkie could not start on port {config.port}: {error}. Is walkie already running? "
+              "(WALKIE_PORT sets another port.)")
+        return 2
+    except ValueError as error:  # a microphone or a speaker named in the settings that is not there
+        print(error)
+        return 2
     link.start()
     config.write_port(link.port)
     print(f"walkie is listening. Say «Hey {config.name}». Ctrl+C to stop. Log: {config.home / 'walkie.log'}")
@@ -147,9 +155,9 @@ def do_setup(config: Config, args) -> int:
     if not args.no_bridge:
         code, out = install.install_bridge(config.home)
         print("VS Code bridge: " + ("installed" if code == 0 else f"not installed — {out}"))
-    env_file = config.home / "config.env"
+    env_file = config.private_home() / "config.env"
     if not env_file.exists():
-        env_file.write_text(EXAMPLE_ENV, encoding="utf-8")
+        write_private(env_file, EXAMPLE_ENV)  # it will hold your keys: yours alone from its first byte
         print(f"Settings: {env_file} — put your keys there.")
     print("Then: `walkie doctor`, and `walkie run`.")
     return 0
@@ -211,11 +219,9 @@ def status(config: Config, args) -> int:
     from walkie.brain import View, digest, names_of
 
     watchers = make_watchers(config)
-    sessions, _ = watchers.poll(time.time())
     now = time.time()
-    closed = [s for found in watchers.closed(now) for s in found]
-    threads = [t for found in watchers.threads() for t in found]
-    view = View(sessions, now, closed, threads)
+    sessions, _ = watchers.poll(now)
+    view = View(sessions, now, watchers.closed(now), watchers.threads())
     print(digest(view, names_of(view)))
     return 0
 
@@ -241,7 +247,7 @@ def say(config: Config, args) -> int:
 
 
 def logs(config: Config, debug: bool) -> None:
-    config.home.mkdir(parents=True, exist_ok=True)
+    config.private_home()
     handler = logging.handlers.RotatingFileHandler(config.home / "walkie.log", maxBytes=1_000_000, backupCount=3,
                                                    encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(message)s"))
