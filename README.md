@@ -77,7 +77,7 @@ run at once and you want to know which one needs you.
 | **ElevenLabs API key** | **Scribe** (speech-to-text, realtime) and **Eleven v4** (the voice). Just the API — no ElevenLabs agent, no Conversational AI. | Billed by ElevenLabs on your plan: recognition only while you talk to walkie, speech only for its replies. |
 | **Gemini API key** | The fast brain ([why Gemini](#why-gemini-flash-lite-when-i-pay-for-claude-and-chatgpt)), or any OpenAI-compatible endpoint. | The free tier works, but fails now and then (add a spare brain) and Google may use free-tier prompts — your sessions' digest — to improve its products. Use a paid key or a local model if that matters. |
 | **Claude Code** | The plugin that puts your words into sessions; the senior. | The `claude` CLI, found on PATH, at the native installer's place or inside the VS Code extension — or set `WALKIE_CLAUDE`. Tested with 2.1.332; the plugin uses Claude Code's hooks-module API, which is young. |
-| **VS Code** | Optional: switch tabs, reopen sessions, reach Codex. | Terminal-only Claude Code works without it. |
+| **VS Code** | Optional: show tabs, open new and closed sessions, reach Codex. | Terminal-only Claude Code works without it. |
 | **A headset** | Recommended. With speakers, set `WALKIE_BARGE_IN=0`. | |
 | Python 3.10+ | | macOS ships 3.9: `brew install python@3.12`. |
 
@@ -281,8 +281,9 @@ How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md)
 
 ## FAQ
 
-**Terminal only, no VS Code?** Yes: sending, stopping, commands, news and the senior work through the plugin; you just
-can't switch tabs by voice.
+**Terminal only, no VS Code?** Yes: terminal sessions write the same transcripts and load the same plugin, so news,
+sending, stopping, slash commands and the senior all work. Showing a tab, opening a new or a closed session and Codex
+need VS Code.
 **Cursor, Windsurf, other agents?** walkie reads Claude Code and Codex transcripts. Another agent is a watcher class.
 **Fully local?** Swap the speech-to-text, the voice and the brain for local ones (see Hack it); the wake word already is.
 **Bluetooth headset sounds like a phone call?** While the microphone is open, most headsets switch to their call
@@ -305,7 +306,8 @@ Code. Then delete `~/.walkie` (models, token, keys, the senior's notes) and the 
 ## Authors
 
 - **Konstantin_Arhitect** — the idea, the product calls, and a week of "this is wrong, redo it" by voice from the
-  couch. [@LasVegas_Greed](https://x.com/LasVegas_Greed) on X · [GitHub](https://github.com/Arhitect-Nagual-Agent)
+  couch. [@LasVegas_Greed](https://x.com/LasVegas_Greed) on X · [@Nebulyai](https://t.me/Nebulyai) on Telegram ·
+  [GitHub](https://github.com/Arhitect-Nagual-Agent)
 - **Claude Opus 5.5** (Anthropic) — wrote walkie, in Claude Code, by being talked to.
 - **Claude Fable 5.2** (Anthropic) — audited the radio walkie grew out of and laid out the plan it was rebuilt by.
 - **Laziness** — the engine of progress. None of this exists if getting up from the couch were easy.
@@ -324,4 +326,4 @@ trademarks of Anthropic; Codex of OpenAI; VS Code of Microsoft; J.A.R.V.I.S. is 
 
 ## License
 
-MIT © 2026 Konstantin_Arhitect
+MIT © 2026 Konstantin_Arhitect — [X @LasVegas_Greed](https://x.com/LasVegas_Greed) · [Telegram @Nebulyai](https://t.me/Nebulyai)
