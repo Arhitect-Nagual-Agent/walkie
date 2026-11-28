@@ -40,7 +40,7 @@ TEXT_HEAD = 4_000
 PROMPT_CHARS = 2_000
 NAME_CHARS = 50
 MAX_REMAINDER = 5_000_000  # a «line» longer than this is dropped, not buffered forever
-TITLE = re.compile(rb'"type":\s*"ai-title"')
+TITLE = re.compile(rb'"type":\s*"(?:ai|custom)-title"')  # Claude's own title, or yours from /rename
 TITLE_CHUNK = 4_000_000  # a title not in the tail is looked for further up, this much at a time…
 TITLE_SCAN_BYTES = 64_000_000  # …and no further than this
 COMMAND = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
@@ -89,6 +89,7 @@ class _Track:
     marked: bool = False  # its user lines say who wrote them («origin»): then only a human's are your prompts
     whole: bool = False  # read from its first line: what was first put into it is known
     named: str = ""  # its first prompt — its name until the agent titles it
+    custom: str = ""  # the name you gave it (/rename): it wins over the agent's own titles
     fresh: bool = False  # Codex: a turn has started and nothing of it is written yet
 
 
@@ -149,8 +150,8 @@ class ClaudeWatcher:
                 track = self._tracks[path] = _Track(Session(id=path.stem, path=str(path)), whole=size <= self._tail)
             for line in read_new(path, size, track, first, self._tail):
                 events.extend(_claude_line(track, line, announce=not first))
-            if first and track.alive and not track.session.title:
-                track.session.title = _title_above(path, max(0, size - self._tail))
+            if first and track.alive and not track.custom:
+                _name_from_above(track, path, max(0, size - self._tail))
             if not track.session.title and track.whole and track.named:
                 track.session.title = track.named
             track.session.state = _state(track, now)
@@ -173,8 +174,10 @@ class ClaudeWatcher:
                 track = _Track(Session(id=path.stem, path=str(path)), whole=size <= self._tail)
                 for line in read_new(path, size, track, True, self._tail):
                     _claude_line(track, line, announce=False)
+                if track.alive and not track.custom:
+                    _name_from_above(track, path, max(0, size - self._tail))
                 if track.alive and not track.session.title:
-                    track.session.title = _title_above(path, max(0, size - self._tail)) or track.named
+                    track.session.title = track.named
                 kept = (size, replace(track.session, steps=[], state="idle") if track.alive else None)
                 self._closed_cache[path] = kept
             if kept[1] is not None:
@@ -221,8 +224,11 @@ def _claude_line(track: _Track, line: dict, announce: bool) -> list[Event]:
         session.cwd = str(line["cwd"])
     if kind in ("user", "assistant"):
         track.alive = True
-    if kind == "ai-title" and line.get("aiTitle"):
-        session.title = str(line["aiTitle"])
+    if kind == "custom-title" and line.get("customTitle"):
+        track.custom = session.title = str(line["customTitle"])
+    elif kind == "ai-title" and line.get("aiTitle"):
+        if not track.custom:
+            session.title = str(line["aiTitle"])
     elif kind == "user":
         _claude_user(track, line, ts)
     elif kind == "assistant":
@@ -304,9 +310,20 @@ def _state(track: _Track, now: float) -> State:
     return "waiting" if _asks(track.session.last_text) else "idle"
 
 
-def _title_above(path: Path, end: int) -> str:
-    """The newest title above the part of the file that was read: a long transcript may hold none in its tail."""
-    carry, scanned = b"", 0
+def _name_from_above(track: _Track, path: Path, end: int) -> None:
+    """The session's name from above the part of the file that was read: the name you gave it, wherever it is, else
+    the agent's newest title when the tail held none."""
+    custom, ai = _titles_above(path, end)
+    if custom:
+        track.custom = track.session.title = custom
+    elif not track.session.title:
+        track.session.title = ai
+
+
+def _titles_above(path: Path, end: int) -> tuple[str, str]:
+    """Above the part of the file that was read (a long transcript may hold no title in its tail): the newest name
+    you gave the session (/rename), and the agent's newest title. Once a name of yours is found, the rest is unread."""
+    carry, scanned, ai = b"", 0, ""
     try:
         with path.open("rb") as f:
             while end > 0 and scanned < TITLE_SCAN_BYTES:
@@ -319,17 +336,21 @@ def _title_above(path: Path, end: int) -> str:
                 for raw in reversed(lines[1:] if start > 0 else lines):
                     if TITLE.search(raw):
                         try:
-                            found = json.loads(raw).get("aiTitle")
-                        except (ValueError, AttributeError):
+                            line = json.loads(raw)
+                        except ValueError:
                             continue
-                        if found:
-                            return str(found)
+                        if not isinstance(line, dict):
+                            continue
+                        if line.get("type") == "custom-title" and line.get("customTitle"):
+                            return str(line["customTitle"]), ai
+                        if line.get("type") == "ai-title" and line.get("aiTitle") and not ai:
+                            ai = str(line["aiTitle"])
                 if len(carry) > MAX_REMAINDER:
                     carry = b""
                 end = start
     except OSError:
         log.exception("the title of %s could not be read", path.name)
-    return ""
+    return "", ai
 
 
 class CodexWatcher:

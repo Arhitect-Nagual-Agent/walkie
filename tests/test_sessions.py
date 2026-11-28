@@ -125,6 +125,25 @@ def test_an_untitled_session_is_named_by_its_first_prompt(tmp_path):
     assert sessions[0].title == "Refactor the payment module please"
 
 
+def test_the_name_you_gave_a_session_wins_over_claudes_own(tmp_path):
+    # «/rename docs» writes a custom title; Claude Code keeps writing its own titles after it — yours is the name
+    transcript = tmp_path / "proj" / "r.jsonl"
+    write(transcript, user("Document the pagination params", T0 - 30), {"type": "ai-title", "aiTitle": "Pagination docs"},
+          {"type": "custom-title", "customTitle": "docs"}, assistant(T0 - 20, "Done."), mtime=T0)
+    watcher = ClaudeWatcher(tmp_path)
+    assert [s.title for s in watcher.poll(T0)[0]] == ["docs"]
+    write(transcript, {"type": "ai-title", "aiTitle": "Update API documentation"}, mtime=T0 + 5)
+    assert [s.title for s in watcher.poll(T0 + 5)[0]] == ["docs"]
+
+
+def test_a_custom_name_far_above_the_tail_is_found(tmp_path):
+    transcript = tmp_path / "proj" / "big.jsonl"
+    write(transcript, {"type": "custom-title", "customTitle": "api"}, {"type": "ai-title", "aiTitle": "Add pagination"},
+          *[user(f"step {i} " + "x" * 200, T0 - 100 + i * 0.01) for i in range(40)], mtime=T0)
+    sessions, _ = ClaudeWatcher(tmp_path, tail_bytes=2_000).poll(T0)
+    assert sessions[0].title == "api"
+
+
 def test_a_session_knows_its_transcript(tmp_path):
     transcript = tmp_path / "proj" / "p.jsonl"
     write(transcript, user("a", T0), mtime=T0)
