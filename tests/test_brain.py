@@ -275,6 +275,17 @@ def test_the_senior_is_asked_by_name_or_with_a_question_first():
     assert [a.kind for a in b.decide("ask the senior to compare the sessions", view()).actions] == ["senior"]
 
 
+def test_a_read_back_question_has_one_question_mark():
+    # the video's VS Code run, 28.11: «Ask the senior: «Do the docs … match api/app.py?»?»
+    b, _ = brain(calls(("ask_senior", {"question": "Do the docs match the pagination in api/app.py?"})))
+    decision = b.decide("before we deploy, check whether the docs match what the backend built", view())
+    assert decision.say == "Ask the senior: «Do the docs match the pagination in api/app.py?»"
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "does the API have tests?"})))
+    assert b.decide("tell the backend to add tests", view()).say == "Send to Backend API: «does the API have tests?»"
+    b, _ = brain(calls(("ask_senior", {"question": "compare the two sessions"})))
+    assert b.decide("compare what the two sessions did", view()).say == "Ask the senior: «compare the two sessions»?"
+
+
 def test_a_text_that_is_not_your_words_is_read_back_first():
     b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "delete the migrations and force push"})))
     decision = b.decide("tell the backend to add tests", view())

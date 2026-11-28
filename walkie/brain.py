@@ -424,7 +424,7 @@ class Brain:
                 elif not asks("send", words) or not its or not yours(text, words):
                     decision.confirm = Action("send", target.id, title, text)  # done only on your «yes»
                     said.append(f"Send that to {title}?" if yours(text, words)
-                                else f"Send to {title}: «{_clip(text, 150)}»?")  # not your words: read back
+                                else f"Send to {title}: {_asked(text)}")  # not your words: read back
                 else:
                     decision.actions.append(Action("send", target.id, title, text))
             elif name == "show_session":
@@ -462,7 +462,7 @@ class Brain:
                     said.append("Say «start a new session» if you want one.")
                 elif text and not yours(text, words):
                     decision.confirm = Action("new", text=text)
-                    said.append(f"Start a new session with «{_clip(text, 150)}»?")
+                    said.append(f"Start a new session with {_asked(text)}")
                 else:
                     decision.actions.append(Action("new", text=text))
             elif name == "ask_senior":
@@ -471,7 +471,7 @@ class Brain:
                     decision.actions.append(Action("senior", text=question))
                 else:
                     decision.confirm = Action("senior", text=question)
-                    said.append(f"Ask the senior: «{_clip(question, 150)}»?")
+                    said.append(f"Ask the senior: {_asked(question)}")
             elif name == "end_talk":
                 decision.actions.append(Action("end"))
         decision.say = for_speech(" ".join(s for s in said if s.strip()), tags=self._tags)
@@ -483,8 +483,14 @@ def _ask_command(title: str, command: str, given: str, read_back: bool) -> str:
     if command == "clear":
         return f"Clear {title}? That wipes its conversation."
     if command == "goal":
-        return f"Set {title}'s goal to «{_clip(given, 150)}»?" if given else f"Run /goal in {title}?"
-    return f"Run /{command} in {title}" + (f" with «{_clip(given, 150)}»?" if read_back else "?")
+        return f"Set {title}'s goal to {_asked(given)}" if given else f"Run /goal in {title}?"
+    return f"Run /{command} in {title}" + (f" with {_asked(given)}" if read_back else "?")
+
+
+def _asked(text: str) -> str:
+    """A text read back in a question: «…»? — and no second «?» after a text that asks itself: «Does it pass?»."""
+    quoted = f"«{_clip(text, 150)}»"
+    return quoted if quoted[:-1].rstrip().endswith("?") else quoted + "?"
 
 
 def for_speech(text: str, limit: int = SPOKEN_CHARS, tags: bool = True) -> str:
