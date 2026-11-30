@@ -193,6 +193,13 @@ def test_called_by_name_is_marked():
     assert model.asked[0][1][-1][1].endswith("The user: (called by name) how's it going")
 
 
+def test_walkie_knows_it_tells_you_of_the_sessions_on_its_own(tmp_path: Path):
+    # the radio walkie grew from, 30.11: «can you ping me when a session is done and waits for me?» — «I can't, I only
+    # give a digest»: the model did not know what the radio around it does
+    prompt = load_prompt(tmp_path, "Jarvis", tags=False)
+    assert "on your own, without being called" in prompt and "three minutes" in prompt
+
+
 def test_your_own_persona_replaces_the_default(tmp_path: Path):
     assert "J.A.R.V.I.S." in load_prompt(tmp_path, "Friday", tags=True)
     (tmp_path / "persona.md").write_text("You are {name}, a grumpy pirate.", encoding="utf-8")

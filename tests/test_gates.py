@@ -15,6 +15,41 @@ def done(decision):
     return [(a.kind, a.name, a.text, a.args) for a in decision.actions]
 
 
+# --- what you dictated goes whole, not a word of it (the radio walkie grew from, 30.11) -------------------------------
+# «…the following text: get ready for a compact, I'll press it by hand. And tell me…» — and the one word «compact» went
+# into the session: every word of it was yours, so the gate let it through. Now a text that keeps less than half of what
+# you dictated is asked about, and «yes» sends all of it.
+
+LONG = ("send the backend the following text: uh, get ready for a compact, I'll press it by hand. And tell me whether "
+        "everything still works after the new layout")
+WHOLE = ("get ready for a compact, I'll press it by hand. And tell me whether everything still works after the new "
+         "layout")
+
+
+def test_one_word_of_a_long_dictation_is_not_sent_but_offered_whole():
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "compact"})))
+    decision = b.decide(LONG, view())
+    assert done(decision) == []
+    assert (decision.confirm.kind, decision.confirm.name, decision.confirm.text) == ("send", "Backend API", WHOLE)
+    assert decision.say == "I was about to send only «compact», and you said more. Send all of it?"
+
+
+def test_the_whole_dictation_goes_at_once():
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": WHOLE})))
+    assert done(b.decide(LONG, view())) == [("send", "Backend API", WHOLE, "")]
+
+
+def test_a_short_task_after_talk_is_sent_as_it_is():
+    words = "you know, I was thinking the prices need a refresh before friday, so tell the backend: refresh prices"
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "refresh prices"})))
+    assert done(b.decide(words, view())) == [("send", "Backend API", "refresh prices", "")]
+
+
+def test_asked_for_just_the_short_one_it_goes():
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "compact"})))
+    assert done(b.decide("no, send the backend just compact", view())) == [("send", "Backend API", "compact", "")]
+
+
 # --- the session must be the one you named ---------------------------------------------------------------------------
 
 def test_a_task_for_a_session_you_did_not_name_is_asked_about():

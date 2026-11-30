@@ -5,10 +5,11 @@
 ![Built on Windows](https://img.shields.io/badge/built%20on-Windows%2011-0078D4)
 ![macOS and Linux](https://img.shields.io/badge/macOS%20%2F%20Linux-tests%20pass%2C%20not%20yet%20tried%20live-lightgrey)
 
-**A walkie-talkie for your coding agents.** Put on a headset and walk away from the keyboard: walkie tells you when a
-Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Every Claude Code
-session — VS Code tabs and terminals — plus the Codex thread in VS Code's side bar (your words reach Codex by typing:
-Windows, opt-in).
+**A walkie-talkie for your coding agents in VS Code.** Put on a headset and walk away from the keyboard: walkie tells
+you when a Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Made for
+VS Code with Claude Code in its tabs and Codex in its side bar: walkie shows and opens the tabs and sessions there too
+(your words reach Codex by typing: Windows, opt-in). Claude Code in a terminal works as well — without the tabs and
+Codex.
 
 > **Built on Windows.** walkie is made and used every day on Windows 11 with VS Code. On macOS and Linux the whole test
 > suite passes in CI on every push, but nobody has run it there live yet. If you do, please
@@ -73,7 +74,7 @@ run at once and you want to know which one needs you.
 | | voice input (dictation, voice mode) | walkie |
 |---|---|---|
 | Who talks first | you | you — and walkie, when a session finishes or waits for you |
-| Which agents | the window in front of you | every Claude Code session (VS Code or terminal) + the Codex thread in VS Code |
+| Which agents | the window in front of you | every Claude Code tab in VS Code + the Codex thread in its side bar (terminal Claude Code too) |
 | How your words get in | typed or pasted into the focused box | a plugin inside each Claude Code session (Codex: typed, Windows, opt-in) |
 | What you hear | your agent's reply, read out | one line per session: who works, who's done, who waits |
 | Thinking | the agent you talk to | a fast model to talk, a read-only Claude Code session to think |
@@ -85,7 +86,7 @@ run at once and you want to know which one needs you.
 | **ElevenLabs API key** | **Scribe** (speech-to-text, realtime) and **Eleven v4** (the voice). Just the API — no ElevenLabs agent, no Conversational AI. | Billed by ElevenLabs on your plan: recognition only while you talk to walkie, speech only for its replies. |
 | **Gemini API key** | The fast brain ([why Gemini](#why-gemini-flash-lite-when-i-pay-for-claude-and-chatgpt)), or any OpenAI-compatible endpoint. | The free tier works, but fails now and then (add a spare brain) and Google may use free-tier prompts — your sessions' digest — to improve its products. Use a paid key or a local model if that matters. |
 | **Claude Code** | The plugin that puts your words into sessions; the senior. | The `claude` CLI, found on PATH, at the native installer's place or inside the VS Code extension — or set `WALKIE_CLAUDE`. Tested with 2.1.332; the plugin uses Claude Code's hooks-module API, which is young. |
-| **VS Code** | Optional: show tabs, open new and closed sessions, reach Codex. | Terminal-only Claude Code works without it. |
+| **VS Code** | Where walkie lives: it shows tabs, opens new and closed sessions, reaches Codex. | Without it, Claude Code in a terminal still gets the news and your words — no tabs, no Codex. |
 | **A headset** | Recommended. With speakers, set `WALKIE_BARGE_IN=0`. | |
 | Python 3.10+ | | macOS ships 3.9: `brew install python@3.12`. |
 
@@ -198,6 +199,9 @@ do what they're best at: the senior is Claude Code on Opus. Reproduce it on your
   letters; only the small words that join yours, like "the" or "to", are let through). A word changed or added, or a
   "yes" you never said, and walkie reads it back first. The same goes for a slash command's arguments and for the
   question to the senior.
+- And it must be all of them: a text that keeps less than half of what you dictated for the session ("compact" out of
+  a dictated paragraph) is not sent — "Send all of it?", and "yes" sends your words whole. The same text to the same
+  session twice within two minutes goes once, unless you say "again".
 - A new session needs "new/start" in your words, the senior needs "senior", a stop needs "stop", a slash command its
   own name — and none of them counts when it's negated or asked about ("did you compact…?"); "/clear" and "/goal"
   always ask first.

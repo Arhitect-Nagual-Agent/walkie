@@ -2,7 +2,7 @@
   "name": "walkie-bridge",
   "displayName": "walkie bridge",
   "description": "Lets walkie, a voice radio for your coding agents, see and switch VS Code tabs, reopen Claude Code sessions and Codex threads. Talks only to walkie on 127.0.0.1, signed both ways.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "walkie",
   "license": "MIT",
   "engines": { "vscode": "^1.90.0" },

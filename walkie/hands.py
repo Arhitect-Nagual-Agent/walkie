@@ -11,6 +11,7 @@ Every outcome is said as it is: «Sent», or why not. Nothing is claimed that di
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable
 
@@ -23,6 +24,8 @@ NO_TURN = "no turn is running"  # the plugin's answer to a stop when its session
 log = logging.getLogger("walkie")
 
 NEW_SESSION_S = 20.0  # a new tab's plugin says hello within this
+SENT_AGAIN_S = 120.0  # the same text to the same session this soon is not sent again unless asked (the radio, 30.11)
+WORDS = re.compile(r"\w+")
 NO_PLUGIN = "{name} isn't on the link — is the walkie-link plugin installed in Claude Code?"
 NO_BRIDGE = "the VS Code bridge isn't connected — is the walkie-bridge extension installed?"
 
@@ -32,6 +35,13 @@ class Hands:
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self._link, self._watchers, self._keyboard = link, watchers, keyboard
         self._clock, self._sleep = clock, sleep
+        self.sent: dict[str, tuple[str, float]] = {}  # each session's last text that went in, and when
+
+    def sent_lately(self, action: Action) -> bool:
+        """Whether this very text went into this session a moment ago (case and punctuation aside)."""
+        last = self.sent.get(action.session)
+        return (last is not None and self._clock() - last[1] <= SENT_AGAIN_S
+                and WORDS.findall(last[0].lower()) == WORDS.findall(action.text.lower()))
 
     @property
     def types_into_codex(self) -> bool:
@@ -47,10 +57,13 @@ class Hands:
                 return self.show(action, session)
             if action.kind == "stop":
                 done, detail = self._link.send(action.session, "abort")
-                return f"Stopped {_called(action.name)}." if done else _why(action.name, detail, stop=True)
-            if action.kind == "command":
+                return f"Stopped {called_name(action.name)}." if done else _why(action.name, detail, stop=True)
+            if action.kind == "command":  # a busy session's plugin holds it till the turn is over: said so
                 done, detail = self._link.send(action.session, "command", action.text, action.args)
-                return f"Ran /{action.text} in {_called(action.name)}." if done else _why(action.name, detail)
+                if not done:
+                    return _why(action.name, detail)
+                return (f"{called_name(action.name)} is busy — /{action.text} runs when its turn is over."
+                        if detail == "queued" else f"Ran /{action.text} in {called_name(action.name)}.")
             if action.kind == "new":
                 return self.new(action.text, sessions)
         except Exception:  # noqa: BLE001 - one broken action must not take the radio down; it is said
@@ -63,8 +76,9 @@ class Hands:
             return self._to_codex(action.text)
         done, detail = self._link.send(action.session, "task", action.text)
         if done:
-            return (f"Sent to {_called(action.name)}." if detail != "queued"
-                    else f"Queued for {_called(action.name)}, after its turn.")
+            self.sent[action.session] = (action.text, self._clock())
+            return (f"Sent to {called_name(action.name)}." if detail != "queued"
+                    else f"Queued for {called_name(action.name)}, after its turn.")
         return _why(action.name, detail)
 
     def show(self, action: Action, session: Session | None) -> str:
@@ -133,7 +147,7 @@ def tab_for(title: str, tabs: list[dict]) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def _called(name: str) -> str:
+def called_name(name: str) -> str:
     """A session's name as said in a sentence: a long one — a prompt it was named by — in quotes, so «Stopped “Write
     the release notes for this week”.» reads as a name, not as an order."""
     return f"“{name}”" if len(name.split()) > 3 else name

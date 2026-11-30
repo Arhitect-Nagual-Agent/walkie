@@ -176,6 +176,20 @@ class FakeHands:
         self.done.append(action)
         return f"Sent to {action.name}."
 
+    def sent_lately(self, action):
+        return False
+
+
+class RememberingHands(FakeHands):
+    """Hands that know a text went into a session a moment ago, as the real ones keep it (test_hands)."""
+
+    def __init__(self, sent=()):
+        super().__init__()
+        self.just_sent = set(sent)
+
+    def sent_lately(self, action):
+        return (action.session, action.text) in self.just_sent
+
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
@@ -188,11 +202,42 @@ def quick(monkeypatch):
     monkeypatch.setattr(radio_module, "NO_WORDS_S", 0.3)
 
 
-def make(mic, phrases, *decisions, sessions=(), events=(), speaker=None):
+def make(mic, phrases, *decisions, sessions=(), events=(), speaker=None, hands=None):
     parts = dict(mic=mic, speaker=speaker or FakeSpeaker(), wake=FakeWake(), listener=FakeListener(list(phrases)),
                  voice=FakeVoice(), brain=FakeBrain(*decisions), watchers=FakeWatchers(sessions, events),
-                 link=FakeLink(), hands=FakeHands())
+                 link=FakeLink(), hands=hands or FakeHands())
     return Radio(**parts, open_line_s=0.3), parts
+
+
+# --- a text that went a moment ago is not sent or asked about again (the radio walkie grew from, 30.11) ----------------
+# a cut «to the backend» made the model send the same text once more, and walkie asked whether to send it
+
+JUST_SENT = {("b1", "run the tests")}
+
+
+def test_a_text_sent_a_moment_ago_is_not_asked_about_again():
+    again = Decision(say="Send that to Backend?", confirm=Action("send", "b1", "Backend", "run the tests"))
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), ["to the backend"], again,
+                        hands=RememberingHands(JUST_SENT))
+    radio.step()
+    assert parts["voice"].said == ["Already sent that to Backend."]
+    assert radio._pending is None  # a «yes» now sends nothing
+
+
+def test_a_text_sent_a_moment_ago_is_not_sent_twice():
+    twice = Decision(actions=[Action("send", "b1", "Backend", "run the tests")])
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), ["tell the backend: run the tests"], twice,
+                        hands=RememberingHands(JUST_SENT))
+    radio.step()
+    assert parts["hands"].done == [] and parts["voice"].said == ["Already sent that to Backend."]
+
+
+def test_asked_again_the_same_text_goes_again():
+    twice = Decision(actions=[Action("send", "b1", "Backend", "run the tests")])
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), ["tell the backend again: run the tests"],
+                        twice, hands=RememberingHands(JUST_SENT))
+    radio.step()
+    assert [a.text for a in parts["hands"].done] == ["run the tests"]
 
 
 def test_wake_word_then_a_question_is_answered_and_the_action_done():

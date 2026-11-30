@@ -12,6 +12,8 @@ understanding, so each one fails closed: when in doubt walkie asks before it act
   named it a moment ago). Otherwise walkie asks «Send that to X?» and does it on your «yes».
 * The text is your words: when what the model wrote isn't — a word added, a «yes» you never said — walkie reads it
   back first: «Send "…" to X?». A slash command's arguments and the senior's question are held to the same.
+* And it is all of them: a text that keeps less than half of what you dictated for the session («compact» out of a
+  dictated paragraph) is not sent; walkie asks «Send all of it?», and «yes» sends your words whole.
 * A new session needs «new / start…» in your words; the senior needs «senior»; a stop needs «stop» and its session
   named; a slash command needs its own words («/clear», which wipes a conversation, and «/goal», which sets a session
   working on its own, always ask first).
@@ -89,6 +91,17 @@ TOKEN = re.compile(r"\w+")
 # the small words a model joins your words with: not words of its own. No «no», «not», «не», «нет» among them
 JOINING = frozenset("a an the to of in on at for and or it its is be as by with that this then so please "
                     "в во на и с со по к ко а о об что это же бы".split())
+# What you dictated for a session must arrive whole (the radio walkie grew from, 30.11: of «…the following text: get
+# ready for a compact, I'll press it by hand…» the one word «compact» went out). The dictation starts after «the
+# following text» / «следующий текст», else after the session's last name in your words; at DICTATED_MIN words or
+# more, a text that keeps less than KEPT_MIN of them is asked about.
+KEPT_MIN = 0.5
+DICTATED_MIN = 6
+SHORT_QUOTED = 6  # a text this short is said back in the question
+DICTATION_MARK = re.compile(r"\b(?:the\s+)?(?:following|next)\s+(?:text|message)\b|\b(?:text|message)\s*:"
+                            r"|\b(?:следующ\w*\s+)?(?:текст\w*|сообщени\w*)\b|\bзапоминай\b|\bзаписывай\b", re.I)
+FILLER = re.compile(r"[,\s]*\b(?:u+h+|u+m+|e+r+m+|h+m+|э+|мм+|[эам](?:-[эам])+)\b,?", re.I)  # «, uh,» «э-э-э»
+STRETCH = re.compile(r"([а-яё])\1{2,}", re.I)  # «готовьсяяя»: Scribe writes a drawn-out Russian vowel so
 RECENT_S = 120.0  # a session you named this long ago is still «it»…
 # …when you say «it»: the words that point back at a session named before
 REFERS = re.compile(r"\b(it|its|him|her|them|they|that one|this one|the same one|ему|ей|им|его|её|ее|их|него|неё|нее|"
@@ -194,6 +207,50 @@ def yours(text: str, words: str) -> bool:
     mine = {w[:5] for w in TOKEN.findall(words.lower())}
     theirs = [w[:5] for w in TOKEN.findall(text.lower()) if w not in JOINING]
     return bool(theirs) and all(w in mine for w in theirs)
+
+
+def kept(dictated: str, text: str) -> float:
+    """The share of the words you dictated that the text keeps — ``yours`` the other way round: a text can be all your
+    words and still drop most of them. Words under three letters and the joining ones are not counted."""
+    wanted = [w[:5] for w in TOKEN.findall(STRETCH.sub(r"\1", dictated).lower()) if len(w) >= 3 and w not in JOINING]
+    if not wanted:
+        return 1.0
+    have = {w[:5] for w in TOKEN.findall(text.lower())}
+    return sum(1 for w in wanted if w in have) / len(wanted)
+
+
+def dictated(words: str, session: Session, title: str) -> str:
+    """What you dictated for this session in ``words``: after «the following text» / «следующий текст» (the first such
+    mark), else after the session's last name — your talk before it is no text. "" when neither is there."""
+    mark = DICTATION_MARK.search(words)
+    if mark:  # a word of the session's name inside the text does not cut it
+        return words[mark.end():]
+    its = {w[:5] for w in WORD.findall(f"{title} {Path(session.cwd).name if session.cwd else ''}".lower())}
+    its -= {w[:5] for w in COMMON}
+    end = -1
+    for found in WORD.finditer(words):
+        if found.group(0).lower()[:5] in its:
+            end = found.end()
+    return words[end:] if end >= 0 else ""
+
+
+def whole_text(dictation: str) -> str:
+    """Your dictated words as a text for the session: no «uh», «э-э-э», a drawn-out vowel said once, no stray marks."""
+    text = STRETCH.sub(r"\1", FILLER.sub(" ", dictation))
+    text = re.sub(r"\s+([,.!?:;])", r"\1", text)
+    text = re.sub(r"\s{2,}", " ", text)
+    return re.sub(r"[\s,;:—-]+$", "", re.sub(r"^[\s,.:;—-]+", "", text))
+
+
+def cut_short(text: str, words: str, session: Session, title: str) -> str:
+    """Your whole dictation, ready to send, when ``text`` keeps less than KEPT_MIN of it; "" when it keeps enough or
+    you dictated too little to judge («no, just send it "compact"» is short: it goes as it is)."""
+    dictation = dictated(words, session, title)
+    counted = [w for w in TOKEN.findall(dictation.lower()) if len(w) >= 3 and w not in JOINING]
+    if len(counted) < DICTATED_MIN or kept(dictation, text) >= KEPT_MIN:
+        return ""
+    whole = whole_text(dictation)
+    return whole if whole and whole.lower() != text.lower() else ""
 
 
 def named(session: Session, title: str, heard: str) -> bool:
@@ -442,6 +499,11 @@ class Brain:
                     decision.confirm = Action("send", target.id, title, text)  # done only on your «yes»
                     said.append(f"Send that to {title}?" if yours(text, words)
                                 else f"Send to {title}: {_asked(text)}")  # not your words: read back
+                elif whole := cut_short(text, words, target, title):  # a word or two of a dictated paragraph
+                    decision.confirm = Action("send", target.id, title, whole)  # «yes» sends all of it
+                    said.append(f"I was about to send only «{text}», and you said more. Send all of it?"
+                                if len(text.split()) <= SHORT_QUOTED
+                                else "I was about to send only part of what you said. Send all of it?")
                 else:
                     decision.actions.append(Action("send", target.id, title, text))
             elif name == "show_session":

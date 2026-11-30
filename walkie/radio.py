@@ -31,6 +31,7 @@ import numpy as np
 
 from walkie.audio import rms
 from walkie.brain import Action, Decision, View, digest, for_speech, names_of
+from walkie.hands import called_name
 from walkie.sessions import ASKING, Event, Session, permission_words
 
 log = logging.getLogger("walkie")
@@ -58,6 +59,9 @@ _YES_WORD = r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|send it|go ahead|go|да|а
 _POLITE = r"(?:please|thanks|thank you|now|пожалуйста|спасибо|сейчас)"
 YES = re.compile(rf"^\W*{_YES_WORD}(?:\W+(?:{_YES_WORD}|{_POLITE}))*\W*$", re.I)
 CANCEL = re.compile(r"^\W*(?:no|nope|cancel|never ?mind|forget it|нет|отмена|не надо|забей)\b", re.I)
+# a text that went into a session a moment ago goes again only when you ask for it again (the radio walkie grew from,
+# 30.11: a cut «to the backend» made the model send the same text once more, and it was asked about)
+AGAIN = re.compile(r"\b(?:again|once more|ещ[её] раз|снова|повтор\w*|заново)\b", re.I)
 # A sentence ends at «.», «!» or «?» followed by a space or the end — not at the dot of «api.md» or «docs.git» (the
 # video's VS Code run, 28.11: «docs is waiting for you: git)?»); markdown closing it stays with it
 SENTENCE = re.compile(r"(?:[^.!?]|[.!?]+(?![\s*_)\]\"'»”]|$))*[.!?]+[*_)\]\"'»”]*")
@@ -193,7 +197,7 @@ class Radio:
                 self.say(forced)
             return False, False
         decision = self.think(words, called)
-        said, end = self.act(decision)
+        said, end = self.act(decision, words)
         self.brain.remember(now, words, said)
         if said:
             self.say(said)
@@ -227,23 +231,33 @@ class Radio:
             log.exception("the brain failed")
             return Decision(ok=False)
 
-    def act(self, decision: Decision) -> tuple[str, bool]:
+    def act(self, decision: Decision, words: str = "") -> tuple[str, bool]:
         if not decision.ok:
             return NO_BRAIN, False
         said, end = [decision.say] if decision.say else [], False
+        again = bool(AGAIN.search(words))
+        confirm = decision.confirm
+        if confirm is not None and self._just_sent(confirm, again):
+            said, confirm = [f"Already sent that to {called_name(confirm.name)}."], None  # its question goes unasked
         for action in decision.actions:
             if action.kind == "end":
                 end = True
+            elif self._just_sent(action, again):
+                said.append(f"Already sent that to {called_name(action.name)}.")
             else:
                 said.append(self._do(action))
-        if decision.confirm is not None:
-            self._pending = (decision.confirm, self.clock())
+        if confirm is not None:
+            self._pending = (confirm, self.clock())
         if decision.dictate is not None:
             self._dictating = (decision.dictate, self.clock())
         return " ".join(s for s in said if s), end
 
     def _do(self, action: Action) -> str:
         return self.ask_senior(action.text) if action.kind == "senior" else self.hands.do(action, self.sessions)
+
+    def _just_sent(self, action: Action, again: bool) -> bool:
+        """A text to a session that went into it a moment ago, and you did not ask for it again."""
+        return action.kind == "send" and not again and self.hands.sent_lately(action)
 
     def ask_senior(self, question: str) -> str:
         if self.senior is None:

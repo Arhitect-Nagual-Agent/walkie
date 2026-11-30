@@ -136,6 +136,30 @@ def test_no_bridge_is_explained():
     assert "walkie-bridge extension" in said
 
 
+class Busy(FakeLink):
+    """A session in the middle of a turn: its plugin holds a task or a command until the turn is over."""
+
+    def send(self, session, kind, text="", args="", timeout=8.0):
+        self.sent.append((session, kind, text, args))
+        return True, "queued"
+
+
+def test_a_command_for_a_busy_session_is_said_to_wait_for_its_turn():
+    # the radio walkie grew from, 30.11: «/effort max» for a thinking session was said done and changed nothing then
+    said = hands(Busy()).do(Action("command", "s1", "Login bug", "effort", "max"), [CLAUDE])
+    assert said == "Login bug is busy — /effort runs when its turn is over."
+
+
+def test_what_was_just_sent_is_known_and_another_text_is_not_it():
+    now = [100.0]
+    h = Hands(FakeLink(), FakeWatchers(), clock=lambda: now[0], sleep=lambda s: None)
+    h.do(Action("send", "s1", "Login bug", "run the tests"), [CLAUDE])
+    assert h.sent_lately(Action("send", "s1", "Login bug", "Run the tests."))
+    assert not h.sent_lately(Action("send", "s1", "Login bug", "run the linter"))
+    now[0] += 121
+    assert not h.sent_lately(Action("send", "s1", "Login bug", "run the tests"))
+
+
 def test_a_stop_of_an_idle_session_is_said_plainly():
     class Idle(FakeLink):
         def send(self, session, kind, text="", args="", timeout=8.0):
