@@ -14,18 +14,30 @@ import getpass
 import json
 import logging
 import logging.handlers
+import os
 import re
 import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 from walkie import __version__
-from walkie.config import Config, ConfigError, mask, set_value, write_private
+from walkie.config import (
+    REQUIRED_FLAGS,
+    Config,
+    ConfigError,
+    claude_flags,
+    claude_login,
+    claude_on_path,
+    claude_version,
+    mask,
+    set_value,
+    write_private,
+)
 
 log = logging.getLogger("walkie")
 PLUGIN_NEEDS = (2, 1, 275)  # the first Claude Code with hooks modules, which the plugin is
+SIGN_IN = "run `claude auth login` and sign in with your Claude account"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,7 +91,7 @@ def build(config: Config):
     system = load_prompt(config.home, config.name, voice.tags, codex_typing=keyboard is not None)
     # the brain: a live Claude Code session on your Claude subscription, in a folder of its own; its words go into
     # the voice's socket as it writes them
-    model = LiveClaude(config.home / "brain", config.claude_exe, voice=voice.stream,
+    model = LiveClaude(config.brain_dir, config.claude_exe, model=config.brain_model, voice=voice.stream,
                        clean=lambda text: for_speech(text, None, tags=voice.tags))
     brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None)
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
@@ -111,9 +123,18 @@ def run(config: Config, args) -> int:
     if not config.elevenlabs_key:
         print(f"Missing: ELEVENLABS_API_KEY. Put it into {config.home / 'config.env'} — see `walkie doctor`.")
         return 2
-    if not config.claude_exe():
+    claude = config.claude_exe()
+    if not claude or not os.path.isfile(claude):
         print("Claude Code not found: walkie thinks with it, on your Claude subscription. Install it and sign in, "
               "or set WALKIE_CLAUDE — see `walkie doctor`.")
+        return 2
+    lacks = brain_lacks(claude)  # what can't be told is no reason not to start: the log says what failed
+    if lacks:
+        print(f"Claude Code {claude} is too old for walkie's brain (it has no {lacks[0]}): `claude update`.")
+        return 2
+    login = claude_login(claude)
+    if login is not None and not login["loggedIn"]:
+        print(f"Claude Code is not signed in: {SIGN_IN} — walkie's brain runs on your Claude subscription.")
         return 2
     problems = ensure_models(config.models_dir, config.wake_model)
     if problems:
@@ -166,37 +187,30 @@ def do_setup(config: Config, args) -> int:
     if not env_file.exists():
         write_private(env_file, EXAMPLE_ENV)  # it will hold your keys: yours alone from its first byte
     asked = ask_keys(config, env_file) if _interactive() else 0
-    missing = [name for name, value in (("ELEVENLABS_API_KEY", config.elevenlabs_key),
-                                        ("GEMINI_API_KEY", config.gemini_key or config.llm_url)) if not value]
     if asked:
-        print(f"Keys: saved to {env_file} (only you can read it).")
-    if len(missing) > asked:
-        print(f"Settings: {env_file} — put your keys there.")
+        print(f"Key: saved to {env_file} (only you can read it).")
+    elif not config.elevenlabs_key:
+        print(f"Settings: {env_file} — put your ElevenLabs key there.")
     print("Then: `walkie doctor`, and `walkie run`.")
     return 0
 
 
 def _interactive() -> bool:
-    """A person at a terminal — not an agent's shell, which writes the keys into the file itself."""
+    """A person at a terminal — not an agent's shell, which writes the key into the file itself."""
     return sys.stdin is not None and sys.stdin.isatty()
 
 
 def ask_keys(config: Config, env_file: Path) -> int:
-    """Asks for the keys that are missing, without showing what is typed; Enter skips one. Returns how many it
-    saved."""
-    saved = 0
-    wanted = (("ELEVENLABS_API_KEY", config.elevenlabs_key,
-               "ElevenLabs API key — speech in and out (https://elevenlabs.io/app/settings/api-keys)"),
-              ("GEMINI_API_KEY", config.gemini_key or config.llm_url,
-               "Gemini API key — the fast brain, the free tier works (https://aistudio.google.com/apikey)"))
-    for name, have, what in wanted:
-        if have:
-            continue
-        typed = getpass.getpass(f"{what}\n  paste it (hidden; Enter to skip): ").strip()
-        if typed:
-            set_value(env_file, name, typed)
-            saved += 1
-    return saved
+    """Asks for the one key walkie needs, ElevenLabs', when it is missing — without showing what is typed; Enter
+    skips it. The brain needs none: it is Claude Code, on your Claude subscription. Returns how many it saved."""
+    if config.elevenlabs_key:
+        return 0
+    typed = getpass.getpass("ElevenLabs API key — speech in and out (https://elevenlabs.io/app/settings/api-keys)\n"
+                            "  paste it (hidden; Enter to skip): ").strip()
+    if not typed:
+        return 0
+    set_value(env_file, "ELEVENLABS_API_KEY", typed)
+    return 1
 
 
 def doctor(config: Config, args) -> int:
@@ -211,8 +225,18 @@ def doctor(config: Config, args) -> int:
     check("Python", sys.version_info >= (3, 10), sys.version.split()[0])
     check("ElevenLabs key", bool(config.elevenlabs_key), mask(config.elevenlabs_key) + " (speech in and out)")
     claude = config.claude_exe()
-    check("Brain", bool(claude), "a live Claude Code session (opus) on your Claude subscription"
-          + ("" if claude else " — Claude Code not found"))
+    if not claude:
+        check("Claude Code", False, "not found — install it and sign in, or set WALKIE_CLAUDE; walkie's brain, the "
+                                    "senior and the plugin need it")
+    elif not os.path.isfile(claude):
+        check("Claude Code", False, f"{claude} is not there — check WALKIE_CLAUDE")
+    else:
+        check("Claude Code", *claude_code(claude))
+    if claude and os.path.isfile(claude):
+        ok, said = subscription(claude, config.brain_model)
+        check("Claude subscription", bool(ok), said)
+    else:
+        check("Claude subscription", False, "needs Claude Code")
     try:
         import sounddevice as sd
 
@@ -224,18 +248,6 @@ def doctor(config: Config, args) -> int:
     present = all(m.is_file() for m in models)
     check("Wake-word models", present, str(config.models_dir) + ("" if present else " — run `walkie setup`")
           + ("" if f"{config.wake_model}.onnx" in PINNED else " (your own model)"))
-    version = ""
-    if claude:
-        try:
-            version = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            version = ""
-    found = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
-    if found and tuple(map(int, found.groups())) < PLUGIN_NEEDS:
-        version += (f" — older than {'.'.join(map(str, PLUGIN_NEEDS))}: sessions started with it don't load walkie's "
-                    "plugin (`claude update`; VS Code's own Claude Code updates by itself)")
-    check("Claude Code", bool(version), version or "not found — set WALKIE_CLAUDE; walkie's brain, the senior and the "
-                                                    "plugin need it")
     plugin = install.plugin_status(config.home, config.claude_projects.parent)
     check("Claude Code plugin", plugin["installed"], plugin["how"] or "run `walkie setup`")
     bridge = install.bridge_installed()
@@ -246,6 +258,10 @@ def doctor(config: Config, args) -> int:
     with socket.socket() as probe:
         free = probe.connect_ex(("127.0.0.1", config.port)) != 0
     check(f"Port {config.port}", free, "free" if free else "taken — is walkie already running?")
+    if config.retired:
+        check("Old settings", False, f"{', '.join(config.retired)} in {config.home / 'config.env'}: walkie no longer "
+                                     "reads them — it thinks with Claude Code alone; you can delete them",
+              optional=True)
     if getattr(args, "json", False):
         print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
@@ -253,6 +269,55 @@ def doctor(config: Config, args) -> int:
             mark = "✓" if row["ok"] else ("·" if row["optional"] else "✗")
             print(f"{mark} {row['check']}: {row['detail']}")
     return 0 if all(row["ok"] or row["optional"] for row in rows) else 1
+
+
+def brain_lacks(claude: str) -> list[str] | None:
+    """The flags walkie's brain can't run without that this Claude Code lacks; None — its --help could not be read."""
+    flags = claude_flags(claude)
+    return [flag for flag in REQUIRED_FLAGS if flag not in flags] if flags else None
+
+
+def claude_code(claude: str) -> tuple[bool, str]:
+    """doctor's «Claude Code»: whether it can carry walkie's brain, and what else to know of it."""
+    version = claude_version(claude)
+    said = f"{'.'.join(map(str, version)) or 'version unknown'} ({claude})"
+    lacks = brain_lacks(claude)
+    if lacks is None:
+        return False, f"{said} — it did not answer `claude --help`"
+    if lacks:
+        return False, f"{said} — too old for walkie's brain (it has no {lacks[0]}): `claude update`"
+    notes = []
+    if "--safe-mode" not in claude_flags(claude):
+        notes.append("no --safe-mode: your own CLAUDE.md and memory go into walkie's brain (`claude update`)")
+    if version and version < PLUGIN_NEEDS:
+        notes.append(f"older than {'.'.join(map(str, PLUGIN_NEEDS))}: sessions started with it don't load walkie's "
+                     "plugin (`claude update`; VS Code's own Claude Code updates by itself)")
+    on_path = claude_on_path()  # what a terminal runs, when walkie took another
+    if on_path and os.path.normcase(os.path.realpath(on_path)) != os.path.normcase(os.path.realpath(claude)):
+        older = claude_version(on_path)
+        if older and older < PLUGIN_NEEDS:
+            notes.append(f"`claude` on your PATH is {'.'.join(map(str, older))}: sessions started with it don't load "
+                         "walkie's plugin (`claude update`)")
+    return True, "".join([said, *(f" — {note}" for note in notes)])
+
+
+def subscription(claude: str, model: str) -> tuple[bool | None, str]:
+    """doctor's «Claude subscription»: whether walkie's brain runs on your plan with this Claude Code, as `claude auth
+    status` says (never who you are); None — it could not say."""
+    login = claude_login(claude)
+    if login is None:
+        return None, "Claude Code did not say how it is signed in (`claude auth status`)"
+    if not login["loggedIn"]:
+        return False, f"Claude Code is not signed in — {SIGN_IN}"
+    brain = f"walkie's brain is {model} on it"
+    if login["authMethod"] == "claude.ai":
+        plan = login["subscriptionType"]
+        return True, f"{plan + ' plan' if plan else 'your Claude account'} — {brain}"
+    if login["authMethod"] == "oauth_token":
+        return True, f"a token of `claude setup-token` (CLAUDE_CODE_OAUTH_TOKEN) — {brain}"
+    how = {"api_key": "an API key"}.get(login["authMethod"], login["authMethod"] or "something else")
+    return False, (f"Claude Code is signed in with {how}, not a Claude account: walkie's brain would be billed per "
+                   f"token — {SIGN_IN}")
 
 
 def status(config: Config, args) -> int:

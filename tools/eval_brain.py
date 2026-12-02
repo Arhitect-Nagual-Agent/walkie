@@ -71,7 +71,8 @@ def main(rounds: int = 1) -> int:
         print("Claude Code not found: install it and sign in with your Claude subscription, or set WALKIE_CLAUDE.")
         return 2
     system = load_prompt(config.home, config.name, tags=True)
-    model = LiveClaude(config.home / "brain-eval", config.claude_exe, clean=lambda text: for_speech(text, None))
+    model = LiveClaude(config.home / "brain-eval", config.claude_exe, model=config.brain_model,
+                       clean=lambda text: for_speech(text, None))
     right, times = 0, []
     try:
         for phrase, check, *called in [case for case in CASES for _ in range(rounds)]:

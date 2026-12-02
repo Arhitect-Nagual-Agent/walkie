@@ -5,6 +5,7 @@ setting it can't read is named, not crashed on.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -22,8 +23,11 @@ DEFAULT_PORT = 47614
 DEFAULT_VOICE = "onwK4e9ZLuTAKqWW03F9"  # ElevenLabs premade «Daniel», a steady British voice
 DEFAULT_TTS_MODEL = "eleven_v4_turbo"  # takes [deadpan]-style audio tags
 DEFAULT_STT_MODEL = "scribe_v3_live"
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 COMMENT = re.compile(r"\s+#.*$")  # «VALUE   # a note» — the note is not part of the value
+# the brains of walkie 0.1 (Gemini, an OpenAI-compatible endpoint, a spare one): no longer read, and named where they
+# are still in your file
+RETIRED = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "WALKIE_GEMINI_MODEL", "WALKIE_LLM_URL", "WALKIE_LLM_KEY",
+           "WALKIE_LLM_MODEL", "WALKIE_SPARE_URL", "WALKIE_SPARE_KEY", "WALKIE_SPARE_MODEL")
 
 
 class ConfigError(ValueError):
@@ -78,11 +82,7 @@ def _number(name: str, value: str, kind=float):
 class Config:
     home: Path
     elevenlabs_key: str = ""
-    gemini_key: str = ""
-    gemini_model: str = DEFAULT_GEMINI_MODEL
-    llm_url: str = ""  # an OpenAI-compatible endpoint in place of Gemini (OpenRouter, Groq, a local server…)
-    llm_key: str = ""
-    llm_model: str = ""
+    brain_model: str = "opus"  # the model of walkie's brain, a live Claude Code session on your Claude subscription
     voice: str = DEFAULT_VOICE
     tts_model: str = DEFAULT_TTS_MODEL
     stt_model: str = DEFAULT_STT_MODEL
@@ -101,19 +101,18 @@ class Config:
     codex_home: Path = field(default_factory=lambda: Path.home() / ".codex")
     watch: tuple[str, ...] = ("claude", "codex")  # which agents' sessions walkie follows
     codex_typing: bool = False  # type into Codex's chat box (Windows); off: walkie can't check where the focus is
-    spare_url: str = ""  # a second, OpenAI-compatible brain asked when the first is late or fails
-    spare_key: str = ""
-    spare_model: str = ""
     barge_in: bool = True  # talk over walkie to cut it short (turn off when you use speakers, not a headset)
     open_line_s: float = 12.0  # after an answer, go on without the wake word for this long
     ack: str = "Yes?"  # said when you pause after the wake word
     filler: str = "One sec."  # said when the brain takes long
+    retired: tuple[str, ...] = ()  # the settings of walkie 0.1's brains still set in your file (RETIRED)
 
     @staticmethod
     def load(environ: Mapping[str, str] | None = None) -> Config:
         environ = dict(os.environ if environ is None else environ)
         home = walkie_home(environ)
-        values = {**read_env_file(home / "config.env"), **environ}
+        written = read_env_file(home / "config.env")
+        values = {**written, **environ}
 
         def get(name: str, default: str = "") -> str:
             return str(values.get(name) or default).strip()
@@ -122,11 +121,7 @@ class Config:
         return Config(
             home=home,
             elevenlabs_key=get("ELEVENLABS_API_KEY"),
-            gemini_key=get("GEMINI_API_KEY") or get("GOOGLE_API_KEY"),
-            gemini_model=get("WALKIE_GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
-            llm_url=get("WALKIE_LLM_URL"),
-            llm_key=get("WALKIE_LLM_KEY"),
-            llm_model=get("WALKIE_LLM_MODEL"),
+            brain_model=get("WALKIE_BRAIN_MODEL", "opus"),
             voice=get("WALKIE_VOICE", DEFAULT_VOICE),
             tts_model=get("WALKIE_TTS_MODEL", DEFAULT_TTS_MODEL),
             stt_model=get("WALKIE_STT_MODEL", DEFAULT_STT_MODEL),
@@ -145,13 +140,11 @@ class Config:
             codex_home=Path(get("CODEX_HOME") or Path.home() / ".codex").expanduser(),
             watch=tuple(w.strip().lower() for w in get("WALKIE_WATCH", "claude,codex").split(",") if w.strip()),
             codex_typing=_flag("WALKIE_CODEX_TYPING", get("WALKIE_CODEX_TYPING"), False),
-            spare_url=get("WALKIE_SPARE_URL"),
-            spare_key=get("WALKIE_SPARE_KEY"),
-            spare_model=get("WALKIE_SPARE_MODEL"),
             barge_in=_flag("WALKIE_BARGE_IN", get("WALKIE_BARGE_IN"), True),
             open_line_s=_number("WALKIE_OPEN_LINE_S", get("WALKIE_OPEN_LINE_S", "12")),
             ack=get("WALKIE_ACK", "Yes?"),
             filler=get("WALKIE_FILLER", "One sec."),
+            retired=tuple(name for name in RETIRED if written.get(name, "").strip()),
         )
 
     def claude_exe(self) -> str | None:
@@ -163,8 +156,8 @@ class Config:
             return self.claude
         exe = "claude.exe" if sys.platform == "win32" else "claude"
         found = []
-        on_path = shutil.which("claude")
-        if on_path and not on_path.lower().endswith((".cmd", ".bat")):
+        on_path = claude_on_path()
+        if on_path:
             found.append(on_path)
         native = Path.home() / ".local" / "bin" / exe
         if native.is_file():
@@ -182,6 +175,10 @@ class Config:
         if len(unique) <= 1:
             return unique[0] if unique else None
         return max(unique, key=claude_version)  # of equal ones max keeps the first: the one on PATH
+
+    @property
+    def brain_dir(self) -> Path:
+        return self.home / "brain"
 
     @property
     def senior_dir(self) -> Path:
@@ -257,9 +254,14 @@ def _version(path: Path) -> tuple[int, ...]:
 # your subscription, and where Git Bash is. Nothing of a session walkie may have been started from.
 OWN_RUN_KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
 API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # with one of these Claude Code bills per token, not your plan
-ASK_S = 20.0  # `claude --version` and `--help` answer in about a second; one that hangs is not waited for
-OPTIONAL_FLAGS = ("--safe-mode", "--disable-slash-commands", "--effort")  # the brain's flags an older Claude Code lacks
+ASK_S = 20.0  # `--version`, `--help`, `auth status` answer within a second (02.12); one that hangs is not waited for
+# the brain's flags: what it can't run without (both Claude Codes of 02.12, 2.1.138 and 2.1.334, list them all in
+# --help; --system-prompt-file both have, unlisted), and what an older Claude Code lacks
+REQUIRED_FLAGS = ("--input-format", "--output-format", "--include-partial-messages", "--tools", "--strict-mcp-config",
+                  "--setting-sources", "--no-session-persistence")
+OPTIONAL_FLAGS = ("--safe-mode", "--disable-slash-commands", "--effort")
 VERSION = re.compile(r"\d+(?:\.\d+)+")
+SHOWN = re.compile(r"[A-Za-z0-9_.-]{1,24}")  # a value of `claude auth status` that may be shown: a word, nothing else
 _ASKED: dict[tuple, str] = {}
 
 
@@ -285,11 +287,49 @@ def claude_version(exe: str) -> tuple[int, ...]:
 
 
 def claude_flags(exe: str) -> frozenset[str]:
-    """Which of OPTIONAL_FLAGS this Claude Code has: those its --help lists as options of their own — a flag named
-    inside another option's text is not one it has. A flag it does not know would end it at once."""
+    """Which of the brain's flags (REQUIRED_FLAGS, OPTIONAL_FLAGS) this Claude Code has: those its --help lists as
+    options of their own — a flag named inside another option's text is not one it has. A flag it does not know would
+    end it at once. None at all: its --help could not be read."""
     text = _asked(exe, "--help")
-    return frozenset(flag for flag in OPTIONAL_FLAGS
+    return frozenset(flag for flag in REQUIRED_FLAGS + OPTIONAL_FLAGS
                      if re.search(rf"^ {{0,4}}(?:-\w, )?{re.escape(flag)}(?=[\s,=<\[]|$)", text, re.M))
+
+
+def claude_on_path() -> str | None:
+    """The `claude` a terminal runs — never an npm .cmd/.bat shim."""
+    found = shutil.which("claude")
+    return found if found and not found.lower().endswith((".cmd", ".bat")) else None
+
+
+def claude_login(exe: str) -> dict | None:
+    """How this Claude Code is signed in, as ``claude auth status --json`` says to walkie's own runs (own_run_env, no
+    API key): ``loggedIn``; ``authMethod`` — «claude.ai» is your Claude account, «oauth_token» a token of
+    `claude setup-token`; ``subscriptionType`` — your plan. None when it can't say. It tells your e-mail and your
+    organization too: they are not kept, so nothing can show or log them."""
+    done = _run(exe, "auth", "status", "--json")
+    try:
+        said = json.loads(done.stdout) if done is not None else None  # signed out, it says so and exits 1
+    except ValueError:
+        said = None
+    if not isinstance(said, dict) or not isinstance(said.get("loggedIn"), bool):
+        log.warning("Claude Code %s auth status: no answer", exe)
+        return None
+
+    def word(name: str) -> str:
+        value = said.get(name)
+        return value if isinstance(value, str) and SHOWN.fullmatch(value) else ""
+    return {"loggedIn": said["loggedIn"], "authMethod": word("authMethod"), "subscriptionType": word("subscriptionType")}
+
+
+def _run(exe: str, *arguments: str) -> subprocess.CompletedProcess | None:
+    """This Claude Code run with ``arguments``, nothing of yours (own_run_env) and no window; None — it could not be."""
+    try:
+        return subprocess.run([str(exe), *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=ASK_S, env=own_run_env(),
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as error:
+        log.warning("Claude Code %s %s: %s", exe, " ".join(arguments), error)
+        return None
 
 
 def _asked(exe: str, argument: str) -> str:
@@ -301,12 +341,8 @@ def _asked(exe: str, argument: str) -> str:
         return ""
     key = (os.path.normcase(str(exe)), argument, stat.st_size, stat.st_mtime_ns)
     if key not in _ASKED:
-        try:
-            done = subprocess.run([str(exe), argument], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=ASK_S, env=own_run_env(),
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except (OSError, subprocess.SubprocessError) as error:
-            log.warning("Claude Code %s %s: %s", exe, argument, error)
+        done = _run(exe, argument)
+        if done is None:
             return ""
         if done.returncode != 0 or not (done.stdout or "").strip():
             log.warning("Claude Code %s %s: exit %s", exe, argument, done.returncode)

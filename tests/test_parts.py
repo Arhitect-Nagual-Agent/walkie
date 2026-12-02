@@ -90,13 +90,41 @@ HELP_OLD = ("Options:\n"
             "  --effort <level>                      Effort level for the current session\n"
             "  --print                               Print the response (see also --safe-mode\n"
             "                                        --disable-slash-commands)\n")
+# what walkie's brain can't run without — both Claude Codes of 02.12 (2.1.138, 2.1.334) list them all
+BRAIN_FLAGS = ("--input-format", "--output-format", "--include-partial-messages", "--tools", "--strict-mcp-config",
+               "--setting-sources", "--no-session-persistence")
+HELP_FULL = "Options:\n" + "".join(f"  {flag} <value>   what it does\n"
+                                   for flag in (*BRAIN_FLAGS, "--safe-mode", "--disable-slash-commands", "--effort"))
+SIGNED_IN = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max", "apiProvider": "firstParty",
+             "email": "someone@example.com", "orgId": "org-0f3a9c", "orgName": "Someone Org"}
+
+
+def fake_claude(monkeypatch, tmp_path: Path, version: str = "2.1.334", help_text: str = HELP_FULL,
+                login: dict | None = None) -> Path:
+    """A Claude Code for the command line to find (WALKIE_CLAUDE): its --version, its --help, and what `claude auth
+    status --json` says; nothing else on PATH, and VS Code's `code` doesn't answer."""
+    exe = tmp_path / ("claude.exe" if sys.platform == "win32" else "claude")
+    exe.write_text("", encoding="utf-8")
+    monkeypatch.setenv("WALKIE_CLAUDE", str(exe))
+    monkeypatch.setattr("walkie.config._asked", lambda exe, argument: {"--version": f"{version} (Claude Code)\n",
+                                                                       "--help": help_text}[argument])
+    monkeypatch.setattr("walkie.config.shutil.which", lambda name: None)
+    said = SIGNED_IN if login is None else login
+
+    def run(command, **options):
+        if command[1:] == ["auth", "status", "--json"]:
+            return subprocess.CompletedProcess(command, 0 if said.get("loggedIn") else 1, stdout=json.dumps(said),
+                                               stderr="")
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+    monkeypatch.setattr("walkie.config.subprocess.run", run)
+    return exe
 
 
 def test_the_flags_of_a_claude_code_are_read_from_its_own_option_lines(monkeypatch):
     # (Claude Code 2.1.334 and 2.1.138, as their --help shows them): a flag named inside another option's text is not
     # one it has
     monkeypatch.setattr("walkie.config._asked", lambda exe, argument: HELP_NEW if "new" in exe else HELP_OLD)
-    assert claude_flags("C:/new/claude.exe") == {"--safe-mode", "--disable-slash-commands", "--effort"}
+    assert claude_flags("C:/new/claude.exe") == {"--safe-mode", "--disable-slash-commands", "--effort", "--tools"}
     assert claude_flags("C:/old/claude.exe") == {"--effort"}
 
 
@@ -115,7 +143,7 @@ def test_a_claude_code_is_asked_once_per_file_and_again_after_a_failure(tmp_path
     failing = True
     assert claude_flags(str(exe)) == frozenset() and claude_version(str(exe)) == ()  # can't be asked: nothing claimed
     failing = False
-    assert claude_flags(str(exe)) == {"--safe-mode", "--disable-slash-commands", "--effort"}  # asked again
+    assert claude_flags(str(exe)) == {"--safe-mode", "--disable-slash-commands", "--effort", "--tools"}  # asked again
     assert claude_version(str(exe)) == (2, 1, 334) == claude_version(str(exe))
     assert len(runs) == 4  # each question once, now that it answered
     command, options = runs[-1]
@@ -135,6 +163,43 @@ def test_walkies_own_claude_code_runs_carry_only_how_to_sign_in_with_your_subscr
                        "CLAUDE_CONFIG_DIR": "c", "CLAUDE_CODE_OAUTH_TOKEN": "o", "CLAUDE_CODE_GIT_BASH_PATH": "b"})
     assert env == {"PATH": "p", "CLAUDE_CONFIG_DIR": "c", "CLAUDE_CODE_OAUTH_TOKEN": "o",
                    "CLAUDE_CODE_GIT_BASH_PATH": "b", "WALKIE_LINK": "0"}
+
+
+def test_how_claude_code_is_signed_in_is_read_without_who_you_are(monkeypatch):
+    # `claude auth status --json` (2.1.138 and 2.1.334, 02.12) tells your e-mail and organization too: none of it is
+    # kept. Signed out, it says so and exits 1; asked as walkie's brain runs — without an API key
+    from walkie.config import claude_login
+
+    runs = []
+
+    def run(command, **options):
+        runs.append((command, options))
+        return subprocess.CompletedProcess(command, answer[0], stdout=answer[1], stderr="")
+    monkeypatch.setattr("walkie.config.subprocess.run", run)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk")
+    answer = (0, json.dumps(SIGNED_IN))
+    assert claude_login("C:/claude.exe") == {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max"}
+    command, options = runs[-1]
+    assert command == ["C:/claude.exe", "auth", "status", "--json"] and options["timeout"]
+    assert "ANTHROPIC_API_KEY" not in options["env"] and options["env"]["WALKIE_LINK"] == "0"
+    answer = (1, json.dumps({"loggedIn": False, "authMethod": "none", "apiProvider": "firstParty"}))
+    assert claude_login("C:/claude.exe") == {"loggedIn": False, "authMethod": "none", "subscriptionType": ""}
+    answer = (1, "error: unknown command 'auth'")  # a Claude Code that can't say
+    assert claude_login("C:/claude.exe") is None
+
+
+def test_the_brains_model_is_a_setting(tmp_path: Path):
+    assert Config.load({"WALKIE_HOME": str(tmp_path)}).brain_model == "opus"
+    assert Config.load({"WALKIE_HOME": str(tmp_path), "WALKIE_BRAIN_MODEL": "sonnet"}).brain_model == "sonnet"
+
+
+def test_the_old_brains_keys_left_in_your_file_are_named(tmp_path: Path):
+    # 0.1.x thought with Gemini or an OpenAI-compatible endpoint: an upgrade keeps your file, and walkie names the keys
+    # in it that it no longer reads — not those of your environment, which other programs may use
+    (tmp_path / "config.env").write_text("ELEVENLABS_API_KEY=el\nGEMINI_API_KEY=gm\nWALKIE_LLM_URL=https://x\n"
+                                         "WALKIE_SPARE_KEY=\n", encoding="utf-8")
+    config = Config.load({"WALKIE_HOME": str(tmp_path), "GOOGLE_API_KEY": "for-something-else"})
+    assert config.retired == ("GEMINI_API_KEY", "WALKIE_LLM_URL") and config.elevenlabs_key == "el"
 
 
 def test_quotes_and_blank_lines_in_the_file(tmp_path: Path):
@@ -233,29 +298,105 @@ def test_doctor_speaks_json_for_agents(tmp_path: Path, monkeypatch, capsys):
 
     monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
     monkeypatch.setenv("WALKIE_CLAUDE", str(tmp_path / "no-claude"))
-    main(["doctor", "--json"])
+    assert main(["doctor", "--json"]) == 1
     checks = json.loads(capsys.readouterr().out)
     names = {c["check"] for c in checks}
-    assert {"ElevenLabs key", "Brain", "Wake-word models", "Claude Code plugin", "VS Code bridge"} <= names
+    assert {"ElevenLabs key", "Claude Code", "Claude subscription", "Wake-word models", "Claude Code plugin",
+            "VS Code bridge"} <= names
     assert all({"check", "ok", "detail", "optional"} <= set(c) for c in checks)
     assert next(c for c in checks if c["check"] == "ElevenLabs key")["ok"] is False
-    brain = next(c for c in checks if c["check"] == "Brain")["detail"]
-    assert "Claude Code" in brain and "Gemini" not in brain  # walkie thinks on Claude Code alone
+    claude = next(c for c in checks if c["check"] == "Claude Code")
+    assert claude["ok"] is False and "WALKIE_CLAUDE" in claude["detail"]  # set to a file that isn't there
+    assert not any("gemini" in c["detail"].lower() for c in checks)  # walkie thinks on Claude Code alone
+
+
+def doctor_rows(main, capsys) -> dict:
+    main(["doctor", "--json"])
+    return {row["check"]: row for row in json.loads(capsys.readouterr().out)}
+
+
+def test_doctor_checks_claude_code_and_your_subscription_and_never_shows_who_you_are(tmp_path: Path, monkeypatch,
+                                                                                     capsys):
+    from walkie.__main__ import main
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    fake_claude(monkeypatch, tmp_path)
+    main(["doctor", "--json"])
+    out = capsys.readouterr().out
+    rows = {row["check"]: row for row in json.loads(out)}
+    assert rows["Claude Code"]["ok"] and "2.1.334" in rows["Claude Code"]["detail"]
+    plan = rows["Claude subscription"]
+    assert plan["ok"] and "max" in plan["detail"] and "opus" in plan["detail"]  # the plan, and the brain's model on it
+    main(["doctor"])
+    out += capsys.readouterr().out
+    assert not any(who in out for who in ("someone@example.com", "org-0f3a9c", "Someone Org"))
+
+
+@pytest.mark.parametrize("login, ok, said", [
+    ({"loggedIn": False, "authMethod": "none"}, False, "claude auth login"),
+    ({"loggedIn": True, "authMethod": "api_key"}, False, "per token"),  # it would bill the brain, not your plan
+    ({"loggedIn": True, "authMethod": "oauth_token"}, True, "setup-token"),  # CLAUDE_CODE_OAUTH_TOKEN: your plan
+])
+def test_doctor_says_how_claude_code_is_signed_in(tmp_path: Path, monkeypatch, capsys, login, ok, said):
+    from walkie.__main__ import main
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    fake_claude(monkeypatch, tmp_path, login=login)
+    row = doctor_rows(main, capsys)["Claude subscription"]
+    assert row["ok"] is ok and said in row["detail"]
+
+
+def test_doctor_tells_a_claude_code_too_old_for_the_brain(tmp_path: Path, monkeypatch, capsys):
+    from walkie.__main__ import main
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    fake_claude(monkeypatch, tmp_path, version="1.0.30",
+                help_text=HELP_FULL.replace("--include-partial-messages", "--partial"))
+    row = doctor_rows(main, capsys)["Claude Code"]
+    assert row["ok"] is False and "--include-partial-messages" in row["detail"] and "claude update" in row["detail"]
+    fake_claude(monkeypatch, tmp_path, version="2.1.300", help_text=HELP_FULL.replace("--safe-mode", "--other"))
+    row = doctor_rows(main, capsys)["Claude Code"]  # it runs the brain, with your own CLAUDE.md and memory in it
+    assert row["ok"] is True and "--safe-mode" in row["detail"] and "CLAUDE.md" in row["detail"]
 
 
 def test_doctor_warns_when_claude_code_is_too_old_for_the_plugin(tmp_path: Path, monkeypatch, capsys):
     # found live on 28.11: an old `claude` on PATH (2.1.138) next to a new one inside VS Code, and doctor said «ok»
     from walkie.__main__ import main
 
-    class Done:  # every command doctor runs answers so: `claude --version`, and VS Code's `code` (not found)
-        stdout, stderr, returncode = "2.1.138 (Claude Code)\n", "", 1
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    fake_claude(monkeypatch, tmp_path, version="2.1.138")
+    row = doctor_rows(main, capsys)["Claude Code"]
+    assert "2.1.138" in row["detail"] and "2.1.275" in row["detail"] and "plugin" in row["detail"]
+
+
+def test_doctor_names_an_older_claude_on_your_path_whose_sessions_miss_the_plugin(tmp_path: Path, monkeypatch, capsys):
+    # the author's laptop, 02.12: walkie takes VS Code's 2.1.334, while `claude` in a terminal is the native 2.1.138,
+    # and the sessions started with it don't load walkie's plugin
+    from walkie.__main__ import main
 
     monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
-    monkeypatch.setenv("WALKIE_CLAUDE", str(tmp_path / "claude.exe"))
-    monkeypatch.setattr("walkie.__main__.subprocess.run", lambda *a, **k: Done())
-    main(["doctor", "--json"])
-    row = next(c for c in json.loads(capsys.readouterr().out) if c["check"] == "Claude Code")
-    assert "2.1.138" in row["detail"] and "2.1.275" in row["detail"] and "plugin" in row["detail"]
+    exe = fake_claude(monkeypatch, tmp_path)
+    native = tmp_path / "native" / exe.name
+    native.parent.mkdir()
+    native.write_text("", encoding="utf-8")
+    versions = {str(exe): "2.1.334", str(native): "2.1.138"}
+    monkeypatch.setattr("walkie.config._asked", lambda claude, argument: HELP_FULL if argument == "--help"
+                        else f"{versions[claude]} (Claude Code)\n")
+    monkeypatch.setattr("walkie.config.shutil.which", lambda name: str(native) if name == "claude" else None)
+    row = doctor_rows(main, capsys)["Claude Code"]
+    assert row["ok"] and "2.1.334" in row["detail"] and "2.1.138" in row["detail"] and "plugin" in row["detail"]
+
+
+def test_doctor_names_the_old_brains_keys_still_in_your_file(tmp_path: Path, monkeypatch, capsys):
+    from walkie.__main__ import main
+
+    home = tmp_path / "w"
+    home.mkdir()
+    (home / "config.env").write_text("ELEVENLABS_API_KEY=el\nGEMINI_API_KEY=gm-secret-456\n", encoding="utf-8")
+    monkeypatch.setenv("WALKIE_HOME", str(home))
+    fake_claude(monkeypatch, tmp_path)
+    row = doctor_rows(main, capsys)["Old settings"]
+    assert row["optional"] and "GEMINI_API_KEY" in row["detail"] and "secret" not in row["detail"]
 
 
 def test_doctor_shows_a_broken_setting_instead_of_crashing(tmp_path: Path, monkeypatch, capsys):
@@ -317,11 +458,45 @@ def test_a_taken_port_is_said_plainly(tmp_path: Path, monkeypatch, capsys):
 
     monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
     monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
-    monkeypatch.setenv("WALKIE_CLAUDE", str(tmp_path / "claude.exe"))
+    fake_claude(monkeypatch, tmp_path)
     monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
     monkeypatch.setattr(cli, "build", taken)
     assert cli.main(["run"]) == 2
     assert "already running" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("help_text, login, said", [
+    (HELP_FULL.replace("--include-partial-messages", "--partial"), SIGNED_IN, "claude update"),
+    (HELP_FULL, {"loggedIn": False, "authMethod": "none"}, "claude auth login"),
+])
+def test_run_says_why_a_claude_code_cant_carry_the_brain(tmp_path: Path, monkeypatch, capsys, help_text, login, said):
+    # rather than start and answer every phrase with «my brain isn't answering»
+    import walkie.__main__ as cli
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    fake_claude(monkeypatch, tmp_path, help_text=help_text, login=login)
+    monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
+    monkeypatch.setattr(cli, "build", lambda config: pytest.fail("started"))
+    assert cli.main(["run"]) == 2
+    assert said in capsys.readouterr().out
+
+
+def test_run_starts_when_claude_code_cant_be_asked(tmp_path: Path, monkeypatch, capsys):
+    # a --help or `auth status` that doesn't answer proves nothing wrong: walkie starts, and its log says what failed
+    import walkie.__main__ as cli
+
+    def taken(config):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    fake_claude(monkeypatch, tmp_path, help_text="")
+    monkeypatch.setattr("walkie.config.subprocess.run", lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
+    monkeypatch.setattr(cli, "build", taken)
+    assert cli.main(["run"]) == 2
+    assert "already running" in capsys.readouterr().out  # it got as far as starting
 
 
 def test_run_needs_claude_code_and_the_elevenlabs_key_alone(tmp_path: Path, monkeypatch, capsys):
