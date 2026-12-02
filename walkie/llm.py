@@ -13,9 +13,12 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import httpx
+
+if TYPE_CHECKING:
+    from walkie.speech import Speech
 
 log = logging.getLogger("walkie")
 
@@ -38,6 +41,7 @@ class Tool:
 class Reply:
     calls: list[tuple[str, dict]] = field(default_factory=list)
     text: str = ""
+    stream: Speech | None = None  # words said as the brain writes them (walkie.claude_live): the rest comes later
 
 
 class Model(Protocol):

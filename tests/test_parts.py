@@ -1,12 +1,13 @@
 """The smaller parts: settings, the speech-to-text's «heard anything», the brain's wire format, the command line."""
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import httpx
 import pytest
 
-from walkie.config import Config, ConfigError, read_env_file
+from walkie.config import Config, ConfigError, claude_flags, claude_version, own_run_env, read_env_file
 from walkie.llm import Gemini, Tool
 from walkie.stt import Scribe
 
@@ -56,6 +57,86 @@ def test_an_npm_cmd_shim_is_not_taken_for_claude(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("walkie.config.shutil.which", lambda name: str(tmp_path / "claude.cmd"))
     monkeypatch.setattr("walkie.config.Path.home", lambda: tmp_path)
     assert Config.load({"WALKIE_HOME": str(tmp_path / "w")}).claude_exe() is None
+
+
+def test_a_stale_claude_code_gives_way_to_a_newer_one_in_vs_code(tmp_path: Path, monkeypatch):
+    # the author's laptop, 02.12: the native install had stopped at 2.1.138 — no --safe-mode, so your own CLAUDE.md
+    # would ride into walkie's brain — while VS Code's own was 2.1.334
+    exe = "claude.exe" if sys.platform == "win32" else "claude"
+    native = tmp_path / ".local" / "bin" / exe
+    native.parent.mkdir(parents=True)
+    native.write_text("", encoding="utf-8")
+    bundled = tmp_path / ".vscode" / "extensions" / "anthropic.claude-code-2.1.334-x" / "resources" / "native-binary"
+    bundled.mkdir(parents=True)
+    (bundled / exe).write_text("", encoding="utf-8")
+    monkeypatch.setattr("walkie.config.shutil.which", lambda name: str(native))
+    monkeypatch.setattr("walkie.config.Path.home", lambda: tmp_path)
+    said = {"--version": "2.1.138 (Claude Code)\n"}
+    monkeypatch.setattr("walkie.config._asked", lambda exe, argument: said.get(argument, ""))
+    home = {"WALKIE_HOME": str(tmp_path / "w")}
+    assert Config.load(home).claude_exe() == str(bundled / exe)
+    said["--version"] = "2.1.334 (Claude Code)\n"  # as new as VS Code's: the one on PATH, yours
+    assert Config.load(home).claude_exe() == str(native)
+    mine = str(tmp_path / "mine" / exe)  # WALKIE_CLAUDE over them all
+    assert Config.load({**home, "WALKIE_CLAUDE": mine}).claude_exe() == mine
+
+
+HELP_NEW = ("Options:\n"
+            "  --disable-slash-commands              Disable all skills and commands\n"
+            "  --effort <level>                      Effort level for the current session\n"
+            "  --safe-mode                           Start with all customizations\n"
+            "                                        disabled\n"
+            "  --tools <tools...>                    Built-in tools to make available: \"\" for\n"
+            "                                        none; unless --tools names\n")
+HELP_OLD = ("Options:\n"
+            "  --effort <level>                      Effort level for the current session\n"
+            "  --print                               Print the response (see also --safe-mode\n"
+            "                                        --disable-slash-commands)\n")
+
+
+def test_the_flags_of_a_claude_code_are_read_from_its_own_option_lines(monkeypatch):
+    # (Claude Code 2.1.334 and 2.1.138, as their --help shows them): a flag named inside another option's text is not
+    # one it has
+    monkeypatch.setattr("walkie.config._asked", lambda exe, argument: HELP_NEW if "new" in exe else HELP_OLD)
+    assert claude_flags("C:/new/claude.exe") == {"--safe-mode", "--disable-slash-commands", "--effort"}
+    assert claude_flags("C:/old/claude.exe") == {"--effort"}
+
+
+def test_a_claude_code_is_asked_once_per_file_and_again_after_a_failure(tmp_path: Path, monkeypatch):
+    exe = tmp_path / "claude.exe"
+    exe.write_text("2.1.334", encoding="utf-8")
+    runs = []
+
+    def run(command, **options):
+        runs.append((command, options))
+        if failing:
+            raise subprocess.TimeoutExpired(command, options.get("timeout"))
+        return subprocess.CompletedProcess(command, 0, stdout="2.1.334 (Claude Code)\n" if command[1] == "--version"
+                                           else HELP_NEW, stderr="")
+    monkeypatch.setattr("walkie.config.subprocess.run", run)
+    failing = True
+    assert claude_flags(str(exe)) == frozenset() and claude_version(str(exe)) == ()  # can't be asked: nothing claimed
+    failing = False
+    assert claude_flags(str(exe)) == {"--safe-mode", "--disable-slash-commands", "--effort"}  # asked again
+    assert claude_version(str(exe)) == (2, 1, 334) == claude_version(str(exe))
+    assert len(runs) == 4  # each question once, now that it answered
+    command, options = runs[-1]
+    assert command == [str(exe), "--version"] and options["env"]["WALKIE_LINK"] == "0" and options["timeout"]
+    exe.write_text("2.1.335, updated", encoding="utf-8")  # another file now: asked again
+    claude_version(str(exe))
+    assert len(runs) == 5
+
+
+def test_walkies_own_claude_code_runs_carry_only_how_to_sign_in_with_your_subscription():
+    # walkie started from a Claude Code session's terminal inherits that session's variables (its plugins, its
+    # effort, its port); an API key would bill you per token instead of your subscription. What says how to sign in
+    # with your subscription, and where Git Bash is, goes on
+    env = own_run_env({"PATH": "p", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "claude-vscode",
+                       "CLAUDE_CODE_PLUGIN_DIRS": "x", "CLAUDE_EFFORT": "max", "CLAUDE_CODE_SSE_PORT": "1234",
+                       "ANTHROPIC_API_KEY": "sk", "ANTHROPIC_AUTH_TOKEN": "t", "CLAUDE_CODE_USE_BEDROCK": "1",
+                       "CLAUDE_CONFIG_DIR": "c", "CLAUDE_CODE_OAUTH_TOKEN": "o", "CLAUDE_CODE_GIT_BASH_PATH": "b"})
+    assert env == {"PATH": "p", "CLAUDE_CONFIG_DIR": "c", "CLAUDE_CODE_OAUTH_TOKEN": "o",
+                   "CLAUDE_CODE_GIT_BASH_PATH": "b", "WALKIE_LINK": "0"}
 
 
 def test_quotes_and_blank_lines_in_the_file(tmp_path: Path):

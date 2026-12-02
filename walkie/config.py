@@ -5,14 +5,18 @@ setting it can't read is named, not crashed on.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+log = logging.getLogger("walkie")
 
 DEFAULT_PORT = 47614
 DEFAULT_VOICE = "onwK4e9ZLuTAKqWW03F9"  # ElevenLabs premade «Daniel», a steady British voice
@@ -151,20 +155,33 @@ class Config:
         )
 
     def claude_exe(self) -> str | None:
-        """Claude Code's executable: WALKIE_CLAUDE, else `claude` on PATH, else the native installer's, else the one
-        inside the VS Code extension. Never an npm .cmd/.bat shim: cmd.exe re-parses what it is given."""
+        """Claude Code's executable: WALKIE_CLAUDE if set; else the newest of `claude` on PATH, the native
+        installer's and the one inside the VS Code extension — an install that stopped updating lacks what walkie's
+        brain needs (--safe-mode keeps your own CLAUDE.md and memory out of it); of the same version, the one on PATH.
+        Never an npm .cmd/.bat shim: cmd.exe re-parses what it is given."""
         if self.claude:
             return self.claude
-        found = shutil.which("claude")
-        if found and not found.lower().endswith((".cmd", ".bat")):
-            return found
         exe = "claude.exe" if sys.platform == "win32" else "claude"
+        found = []
+        on_path = shutil.which("claude")
+        if on_path and not on_path.lower().endswith((".cmd", ".bat")):
+            found.append(on_path)
         native = Path.home() / ".local" / "bin" / exe
         if native.is_file():
-            return str(native)
+            found.append(str(native))
         bundled = sorted((Path.home() / ".vscode" / "extensions").glob(f"anthropic.claude-code-*/resources/native-binary/{exe}"),
                          key=_version)  # by number: as text «2.1.99» comes after «2.1.332»
-        return str(bundled[-1]) if bundled else None
+        if bundled:
+            found.append(str(bundled[-1]))
+        unique, seen = [], set()
+        for path in found:  # `claude` on PATH is often the native installer's own
+            same = os.path.normcase(os.path.realpath(path))
+            if same not in seen:
+                seen.add(same)
+                unique.append(path)
+        if len(unique) <= 1:
+            return unique[0] if unique else None
+        return max(unique, key=claude_version)  # of equal ones max keeps the first: the one on PATH
 
     @property
     def senior_dir(self) -> Path:
@@ -234,6 +251,68 @@ def _version(path: Path) -> tuple[int, ...]:
     """The version in «anthropic.claude-code-2.1.332-win32-x64», to sort by."""
     found = re.search(r"claude-code-(\d+(?:\.\d+)*)", str(path))
     return tuple(int(part) for part in found.group(1).split(".")) if found else ()
+
+
+# What of Claude Code's own variables walkie's Claude Code runs (the brain, the senior) are given: how to sign in with
+# your subscription, and where Git Bash is. Nothing of a session walkie may have been started from.
+OWN_RUN_KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
+API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # with one of these Claude Code bills per token, not your plan
+ASK_S = 20.0  # `claude --version` and `--help` answer in about a second; one that hangs is not waited for
+OPTIONAL_FLAGS = ("--safe-mode", "--disable-slash-commands", "--effort")  # the brain's flags an older Claude Code lacks
+VERSION = re.compile(r"\d+(?:\.\d+)+")
+_ASKED: dict[tuple, str] = {}
+
+
+def own_run_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of walkie's own Claude Code runs. Started from a Claude Code session's terminal, walkie
+    inherits that session's variables — its plugins (CLAUDE_CODE_PLUGIN_DIRS: walkie's own plugin would load into
+    walkie's own brain), its effort, its id — and an API key in your environment would bill the brain per token. None
+    of Claude Code's variables go on but OWN_RUN_KEPT, and no API key at all: the brain runs on your Claude
+    subscription. WALKIE_LINK=0 keeps the run off walkie's link."""
+    environ = os.environ if environ is None else environ
+    kept = {name: value for name, value in environ.items()
+            if (not name.upper().startswith("CLAUDE") or name.upper() in OWN_RUN_KEPT) and name.upper() not in API_KEYS}
+    return {**kept, "WALKIE_LINK": "0"}
+
+
+def claude_version(exe: str) -> tuple[int, ...]:
+    """Its version: from the VS Code extension's folder name, else as ``--version`` says it; () — unknown."""
+    named = _version(Path(exe))
+    if named:
+        return named
+    found = VERSION.search(_asked(exe, "--version"))
+    return tuple(int(part) for part in found.group(0).split(".")) if found else ()
+
+
+def claude_flags(exe: str) -> frozenset[str]:
+    """Which of OPTIONAL_FLAGS this Claude Code has: those its --help lists as options of their own — a flag named
+    inside another option's text is not one it has. A flag it does not know would end it at once."""
+    text = _asked(exe, "--help")
+    return frozenset(flag for flag in OPTIONAL_FLAGS
+                     if re.search(rf"^ {{0,4}}(?:-\w, )?{re.escape(flag)}(?=[\s,=<\[]|$)", text, re.M))
+
+
+def _asked(exe: str, argument: str) -> str:
+    """What this Claude Code prints for ``--version`` or ``--help``: asked once per file (its size and date tell an
+    update), with nothing of yours (own_run_env); "" when it can't be asked — and then it is asked again next time."""
+    try:
+        stat = os.stat(exe)
+    except OSError:
+        return ""
+    key = (os.path.normcase(str(exe)), argument, stat.st_size, stat.st_mtime_ns)
+    if key not in _ASKED:
+        try:
+            done = subprocess.run([str(exe), argument], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=ASK_S, env=own_run_env(),
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError) as error:
+            log.warning("Claude Code %s %s: %s", exe, argument, error)
+            return ""
+        if done.returncode != 0 or not (done.stdout or "").strip():
+            log.warning("Claude Code %s %s: exit %s", exe, argument, done.returncode)
+            return ""
+        _ASKED[key] = done.stdout
+    return _ASKED[key]
 
 
 def mask(secret: str) -> str:
