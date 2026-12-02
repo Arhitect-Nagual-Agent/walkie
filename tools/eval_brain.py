@@ -6,8 +6,9 @@ the live Claude Code session walkie thinks with (on your Claude subscription).
 
 Prints what each phrase became and how soon the brain's first word (or its decision) came, then «right N of M» and
 the medians. Nothing is sent anywhere but to the model: the sessions are invented and the actions are only looked at.
-Each phrase is asked of a fresh session, started WARM_S ahead as the wake word starts it: no phrase hears another, and
-the time is the one you wait after you stop talking.
+Each phrase is asked of a fresh session, started WARM_S ahead as the wake word starts it: no phrase hears another. The
+time runs from the phrase's text to the brain's first word or decision; tools/measure_voice.py times it all from the
+moment you stop talking to walkie's first sound.
 """
 from __future__ import annotations
 
@@ -94,7 +95,7 @@ def main(rounds: int = 1) -> int:
             model.close()
     finally:
         model.close()
-    print(f"\n{model.name}: right {right} of {len(CASES) * rounds}; you stop talking → first word or decision: "
+    print(f"\n{model.name}: right {right} of {len(CASES) * rounds}; the phrase → first word or decision: "
           f"median {statistics.median(times):.2f} s (from {min(times):.2f} to {max(times):.2f})")
     for name, kept in (("first words", words), ("decisions", decisions)):
         if kept:

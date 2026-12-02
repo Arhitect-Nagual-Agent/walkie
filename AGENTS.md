@@ -6,14 +6,15 @@ check it worked. Don't skip the checks, and don't claim a step worked without it
 
 ## 0. What the user needs to give you
 
-Two keys. Ask for them; never invent, guess or reuse a key you found elsewhere on the machine.
+One key, and a Claude account. Ask for the key; never invent, guess or reuse a key you found elsewhere on the machine.
 
 - `ELEVENLABS_API_KEY` — https://elevenlabs.io/app/settings/api-keys (needs Speech to Text and Text to Speech).
   Only the API is used: no ElevenLabs agent.
-- `GEMINI_API_KEY` — https://aistudio.google.com/apikey (the free tier works). Or, instead, an OpenAI-compatible
-  endpoint: `WALKIE_LLM_URL`, `WALKIE_LLM_MODEL`, `WALKIE_LLM_KEY`.
+- A Claude plan with Claude Code (Pro, Max, Ultra, Team or Enterprise), signed in in Claude Code. walkie's brain is a
+  live Claude Code session on that plan; there is no other brain and no API key for it. Signing in is the user's own
+  step: if they aren't, ask them to run `claude auth login` themselves.
 
-If they'd rather not hand keys to you, they paste them into `~/.walkie/config.env` themselves after step 3.
+If they'd rather not hand the key to you, they paste it into `~/.walkie/config.env` themselves after step 3.
 
 ## 1. Check the machine
 
@@ -22,7 +23,7 @@ If they'd rather not hand keys to you, they paste them into `~/.walkie/config.en
 | Python | `python3 --version` (Windows: `py -3 --version`) | 3.10 or newer |
 | git | `git --version` | any |
 | PortAudio (Linux only) | `ldconfig -p \| grep libportaudio` | if missing: `sudo apt install libportaudio2` (ask the user before sudo) |
-| Claude Code | `claude --version` | 2.1.275+ for the plugin (tested with 2.1.332); without it there's no passing words into sessions and no senior. walkie also finds the `claude` inside the VS Code extension; the senior refuses an npm `claude.cmd` — point `WALKIE_CLAUDE` at a native executable |
+| Claude Code | `claude --version` | required — walkie's brain, the senior and the plugin are Claude Code; 2.1.275+ (tested with 2.1.334). walkie also finds the `claude` inside the VS Code extension; it refuses an npm `claude.cmd` — point `WALKIE_CLAUDE` at a native executable. Whether it's signed in, step 5 checks without showing who the user is |
 | VS Code CLI | `code --version` | optional; `walkie setup` uses it to install the tab bridge (it also looks where the installers put it); without it, install `~/.walkie/walkie-bridge-*.vsix` by hand, or tell the user: Command Palette → «Shell Command: Install 'code' command in PATH» |
 | Codex | does `~/.codex` exist? | optional |
 
@@ -52,11 +53,11 @@ copies the Claude Code plugin to `~/.walkie/plugin/walkie-link` and names it in 
 
 Without Claude Code: `walkie setup --no-plugin`. Without VS Code: `walkie setup --no-bridge`.
 
-## 4. Put the keys in
+## 4. Put the key in
 
-Write the two keys into `~/.walkie/config.env` (lines `ELEVENLABS_API_KEY=…` and `GEMINI_API_KEY=…`) with your
-file-editing tool. Never put a key into a shell command (it lands in the history), never print it back, never
-commit it. On macOS/Linux: `chmod 600 ~/.walkie/config.env`.
+Write the key into `~/.walkie/config.env` (the line `ELEVENLABS_API_KEY=…`) with your file-editing tool. Never put a
+key into a shell command (it lands in the history), never print it back, never commit it. On macOS/Linux:
+`chmod 600 ~/.walkie/config.env`.
 
 ## 5. Verify
 
@@ -69,10 +70,12 @@ A broken setting comes back as one check named `Settings` with the setting's nam
 
 | Failing check | Fix |
 |---|---|
-| ElevenLabs key / Brain | step 4 |
+| ElevenLabs key | step 4 |
+| Claude subscription | not signed in: ask the user to run `claude auth login`; signed in with an API key: the brain won't bill per token — ask them to sign in with their Claude account |
 | Wake-word models | rerun `walkie setup`; behind a proxy, download the three files listed in `walkie/wake.py` by hand into `~/.walkie/models` |
 | Audio | `walkie devices`; set `WALKIE_MIC` / `WALKIE_SPEAKER` in `config.env` to part of a device name |
-| Claude Code | set `WALKIE_CLAUDE` in `~/.walkie/config.env` to the native `claude` executable |
+| Claude Code | not found: set `WALKIE_CLAUDE` in `~/.walkie/config.env` to the native `claude` executable; too old: `claude update` |
+| Old settings (optional) | the 0.1 brain's keys are still in `config.env`: walkie no longer reads them — delete those lines, with the user's yes |
 | Claude Code plugin | `walkie setup`; then restart the user's open Claude Code sessions (only new sessions load it) |
 | VS Code bridge | `walkie setup`, or install `~/.walkie/walkie-bridge-*.vsix` from VS Code's Extensions view («Install from VSIX…») |
 | Port <number> | taken: another walkie is running, or set `WALKIE_PORT` |

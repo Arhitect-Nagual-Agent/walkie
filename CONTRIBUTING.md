@@ -41,12 +41,18 @@ claude plugin test plugin/walkie-link
 | Change | Where | Test |
 |---|---|---|
 | a speech-to-text or voice provider | `stt.py` / `tts.py` + its `make_*` | a fake socket / HTTP transport |
-| a brain provider | `llm.py` + `make_models` | an `httpx.MockTransport` |
+| another brain | a `llm.Model` (see `claude_live.LiveClaude`), passed to `Brain` in `__main__.build` | a fake process, as in `tests/test_claude_live.py` |
 | a tool for the brain | `brain.tools`, `brain.Brain._decision`, `prompts/rules.md`, `hands.Hands.do` | `tests/test_brain.py` |
 | a bridge command | `extension.js` `RUN` (only what walkie sends) + `hands` | `tests/test_bridge_contract.py` |
 | another agent's sessions | a watcher in `sessions.py` + `__main__.make_watchers` | `tests/test_sessions.py` |
 | your language | in `brain`: `ASKS`, `TO_WALKIE`, `NEGATED`, `ASKED_ABOUT`, `REFERS`, `COMMON`, `JOINING`, `COMMANDS_ASKED`; in `radio`: `YES` / `CANCEL`, greetings in `without_name` — all of them, or "don't tell…" in your language would send | `tests/test_brain.py`, `tests/test_gates.py`, `tests/test_radio.py` |
 | typing on macOS / Linux | `keyboard.py` | by hand, and say so in the PR |
+
+## Measure it
+
+A change that touches how soon walkie answers comes with numbers: `python tools/eval_brain.py` (16 commands against
+the live brain on your Claude plan — how many right, and how soon) and `python tools/measure_voice.py` (end to end, from
+the moment you stop talking to the first sound; it spends a little of your ElevenLabs quota).
 
 ## Pull requests
 
