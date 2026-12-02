@@ -58,6 +58,16 @@ def test_a_claude_code_without_the_schema_is_still_understood(tmp_path: Path):
     assert said("No.\n\nThe docs say 20, the code 50.") == "The senior: No. The rest is in the note."
 
 
+def test_the_senior_asks_claude_code_itself_whether_it_has_the_schema(tmp_path: Path, monkeypatch):
+    # 02.12: the senior looked for --json-schema among the flags walkie.config asks --help about, and that list did not
+    # name it — so it never gave the schema, whatever Claude Code had
+    help_text = "Options:\n  -p, --print  Print the response\n  --json-schema <schema>  JSON Schema for the output\n"
+    monkeypatch.setattr("walkie.config._asked", lambda exe, argument: help_text if argument == "--help" else "")
+    run = FakeRun({"session_id": "s", "result": "", "structured_output": {"spoken": "Yes.", "note": ""}})
+    assert ask(Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run), "q", []) == "The senior: Yes."
+    assert "--json-schema" in run.commands[0]
+
+
 def test_the_senior_gets_your_own_words_beside_the_question(tmp_path: Path):
     # the private build, 01.12: «look into yourself… you may even bring in the senior» reached its senior only as the
     # fast model's «Explore the assistant's environment…» — what you said goes along, as you said it

@@ -259,7 +259,7 @@ ASK_S = 20.0  # `--version`, `--help`, `auth status` answer within a second (02.
 # --help; --system-prompt-file both have, unlisted), and what an older Claude Code lacks
 REQUIRED_FLAGS = ("--input-format", "--output-format", "--include-partial-messages", "--tools", "--strict-mcp-config",
                   "--setting-sources", "--no-session-persistence")
-OPTIONAL_FLAGS = ("--safe-mode", "--disable-slash-commands", "--effort")
+OPTIONAL_FLAGS = ("--safe-mode", "--disable-slash-commands", "--effort", "--json-schema")  # the last: the senior's
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 SHOWN = re.compile(r"[A-Za-z0-9_.-]{1,24}")  # a value of `claude auth status` that may be shown: a word, nothing else
 _ASKED: dict[tuple, str] = {}
@@ -287,7 +287,7 @@ def claude_version(exe: str) -> tuple[int, ...]:
 
 
 def claude_flags(exe: str) -> frozenset[str]:
-    """Which of the brain's flags (REQUIRED_FLAGS, OPTIONAL_FLAGS) this Claude Code has: those its --help lists as
+    """Which of walkie's flags (REQUIRED_FLAGS, OPTIONAL_FLAGS) this Claude Code has: those its --help lists as
     options of their own — a flag named inside another option's text is not one it has. A flag it does not know would
     end it at once. None at all: its --help could not be read."""
     text = _asked(exe, "--help")
