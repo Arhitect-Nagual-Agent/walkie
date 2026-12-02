@@ -81,8 +81,6 @@ class _Session:
 
 
 class LiveClaude:
-    live = True  # walkie.brain: tell it what is new, not the whole talk
-
     def __init__(self, workdir: Path, exe: Callable[[], str | None], model: str = "opus", effort: str = "low",
                  popen: Callable = subprocess.Popen, voice: Callable[[], object] | None = None,
                  clean: Callable[[str], str] = _plain, flags: Callable[[str], Collection[str]] = claude_flags,
@@ -137,19 +135,6 @@ class LiveClaude:
             if role == "model" and last is not None and last.done and text == last.text(timeout=0).strip():
                 return
             self._unheard = (self._unheard + [(role, text)])[-HEARD_KEPT:]
-
-    def writing(self) -> bool:
-        """Whether an answer is being written this moment: its first sign has come, it is not over or cut, and its
-        words have not stopped. walkie.brain waits for such a session past its deadline — a long dictation comes back
-        inside the JSON at the model's own pace."""
-        session = self._session
-        if session is None or not session.alive:
-            return False
-        with session.lock:
-            turns = list(session.turns)
-        now = time.monotonic()
-        return any(turn.began.is_set() and not turn.over.is_set() and turn.cut_at is None
-                   and now - turn.last <= self._stall_s for turn in turns)
 
     def forget(self) -> None:
         """What it has just read (a session's messages) must not stay with it: «after a reading only words are taken»

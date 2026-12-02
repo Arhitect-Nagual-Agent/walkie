@@ -61,11 +61,11 @@ def main(argv: list[str] | None = None) -> int:
 def build(config: Config):
     """Every part of walkie, wired together."""
     from walkie.audio import Mic, Speaker
-    from walkie.brain import Brain, load_prompt
+    from walkie.brain import Brain, for_speech, load_prompt
+    from walkie.claude_live import LiveClaude
     from walkie.hands import Hands
     from walkie.keyboard import make_keyboard
     from walkie.link import Link
-    from walkie.llm import make_models
     from walkie.radio import Radio
     from walkie.senior import Senior
     from walkie.stt import make_listener
@@ -77,7 +77,10 @@ def build(config: Config):
     keyboard = make_keyboard() if config.codex_typing and "codex" in config.watch else None
     voice = make_voice(config)
     system = load_prompt(config.home, config.name, voice.tags, codex_typing=keyboard is not None)
-    brain = Brain(make_models(config), system, tags=voice.tags, codex_typing=keyboard is not None)
+    # the brain: a live Claude Code session on your Claude subscription, in a folder of its own
+    model = LiveClaude(config.home / "brain", config.claude_exe,
+                       clean=lambda text: for_speech(text, None, tags=voice.tags))
+    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None)
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
@@ -104,11 +107,12 @@ def run(config: Config, args) -> int:
     from walkie.wake import ensure_models
 
     logs(config, debug=args.debug)
-    missing = [name for name, value in (("ELEVENLABS_API_KEY", config.elevenlabs_key),) if not value]
-    if not (config.gemini_key or (config.llm_url and config.llm_model)):
-        missing.append("GEMINI_API_KEY (or WALKIE_LLM_URL + WALKIE_LLM_MODEL)")
-    if missing:
-        print("Missing: " + ", ".join(missing) + f". Put them into {config.home / 'config.env'} — see `walkie doctor`.")
+    if not config.elevenlabs_key:
+        print(f"Missing: ELEVENLABS_API_KEY. Put it into {config.home / 'config.env'} — see `walkie doctor`.")
+        return 2
+    if not config.claude_exe():
+        print("Claude Code not found: walkie thinks with it, on your Claude subscription. Install it and sign in, "
+              "or set WALKIE_CLAUDE — see `walkie doctor`.")
         return 2
     problems = ensure_models(config.models_dir, config.wake_model)
     if problems:
@@ -205,9 +209,9 @@ def doctor(config: Config, args) -> int:
 
     check("Python", sys.version_info >= (3, 10), sys.version.split()[0])
     check("ElevenLabs key", bool(config.elevenlabs_key), mask(config.elevenlabs_key) + " (speech in and out)")
-    brain = f"{config.llm_model} at {config.llm_url}" if config.llm_url else f"Gemini {config.gemini_model}"
-    configured = bool(config.gemini_key or (config.llm_url and config.llm_model))
-    check("Brain", configured, brain + ("" if configured else " — GEMINI_API_KEY missing"))
+    claude = config.claude_exe()
+    check("Brain", bool(claude), "a live Claude Code session (opus) on your Claude subscription"
+          + ("" if claude else " — Claude Code not found"))
     try:
         import sounddevice as sd
 
@@ -219,7 +223,6 @@ def doctor(config: Config, args) -> int:
     present = all(m.is_file() for m in models)
     check("Wake-word models", present, str(config.models_dir) + ("" if present else " — run `walkie setup`")
           + ("" if f"{config.wake_model}.onnx" in PINNED else " (your own model)"))
-    claude = config.claude_exe()
     version = ""
     if claude:
         try:
@@ -230,7 +233,8 @@ def doctor(config: Config, args) -> int:
     if found and tuple(map(int, found.groups())) < PLUGIN_NEEDS:
         version += (f" — older than {'.'.join(map(str, PLUGIN_NEEDS))}: sessions started with it don't load walkie's "
                     "plugin (`claude update`; VS Code's own Claude Code updates by itself)")
-    check("Claude Code", bool(version), version or "not found — set WALKIE_CLAUDE; the senior and the plugin need it")
+    check("Claude Code", bool(version), version or "not found — set WALKIE_CLAUDE; walkie's brain, the senior and the "
+                                                    "plugin need it")
     plugin = install.plugin_status(config.home, config.claude_projects.parent)
     check("Claude Code plugin", plugin["installed"], plugin["how"] or "run `walkie setup`")
     bridge = install.bridge_installed()

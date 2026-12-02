@@ -1,14 +1,12 @@
-"""The smaller parts: settings, the speech-to-text's «heard anything», the brain's wire format, the command line."""
+"""The smaller parts: settings, the speech-to-text's «heard anything», the command line."""
 import json
 import subprocess
 import sys
 from pathlib import Path
 
-import httpx
 import pytest
 
 from walkie.config import Config, ConfigError, claude_flags, claude_version, own_run_env, read_env_file
-from walkie.llm import Gemini, Tool
 from walkie.stt import Scribe
 
 # --- settings ---
@@ -191,24 +189,6 @@ def test_scribe_keyterms_are_short_and_few():
     assert len(scribe._keyterms) <= 20 and all(len(t) <= 40 for t in scribe._keyterms)
 
 
-# --- the brain's wire: thinking level only where the model has it ---
-
-@pytest.mark.parametrize("model,has", [("gemini-3.5-flash-lite", True), ("gemini-2.5-flash", False)])
-def test_gemini_thinking_level_only_on_gemini_3(model, has):
-    seen = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen["body"] = json.loads(request.content)
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
-            {"functionCall": {"name": "reply", "args": {"text": "hi"}}}]}}]})
-
-    client = httpx.Client(transport=httpx.MockTransport(handler))
-    reply = Gemini(model, "key", client).call("S", [("user", "hi")], [Tool("reply", "say", {
-        "type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]})], 5)
-    assert reply.calls == [("reply", {"text": "hi"})]
-    assert ("thinkingConfig" in seen["body"]["generationConfig"]) is has
-
-
 # --- the command line ---
 
 def test_doctor_speaks_json_for_agents(tmp_path: Path, monkeypatch, capsys):
@@ -222,6 +202,8 @@ def test_doctor_speaks_json_for_agents(tmp_path: Path, monkeypatch, capsys):
     assert {"ElevenLabs key", "Brain", "Wake-word models", "Claude Code plugin", "VS Code bridge"} <= names
     assert all({"check", "ok", "detail", "optional"} <= set(c) for c in checks)
     assert next(c for c in checks if c["check"] == "ElevenLabs key")["ok"] is False
+    brain = next(c for c in checks if c["check"] == "Brain")["detail"]
+    assert "Claude Code" in brain and "Gemini" not in brain  # walkie thinks on Claude Code alone
 
 
 def test_doctor_warns_when_claude_code_is_too_old_for_the_plugin(tmp_path: Path, monkeypatch, capsys):
@@ -298,8 +280,21 @@ def test_a_taken_port_is_said_plainly(tmp_path: Path, monkeypatch, capsys):
 
     monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
     monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
-    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setenv("WALKIE_CLAUDE", str(tmp_path / "claude.exe"))
     monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
     monkeypatch.setattr(cli, "build", taken)
     assert cli.main(["run"]) == 2
     assert "already running" in capsys.readouterr().out
+
+
+def test_run_needs_claude_code_and_the_elevenlabs_key_alone(tmp_path: Path, monkeypatch, capsys):
+    import walkie.__main__ as cli
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "WALKIE_LLM_URL", "WALKIE_LLM_MODEL", "WALKIE_CLAUDE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("walkie.config.Config.claude_exe", lambda self: None)
+    assert cli.main(["run"]) == 2
+    out = capsys.readouterr().out
+    assert "Claude Code" in out and "GEMINI" not in out

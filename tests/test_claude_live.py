@@ -459,21 +459,6 @@ def test_a_decision_that_stops_coming_is_stopped(tmp_path):
     assert time.monotonic() - started < 2.5 and process.interrupts
 
 
-def test_the_brain_can_see_that_an_answer_is_being_written(tmp_path):
-    pieces = [LONG[at:at + 40] for at in range(0, len(LONG), 40)]
-    brain, _ = live(FakeClaude([{"pieces": pieces, "gap": 0.1}]), tmp_path=tmp_path)
-    assert brain.writing() is False
-    seen = []
-    caller = threading.Thread(target=lambda: seen.append(brain.call(SYSTEM, TURNS, TOOLS, timeout=5)))
-    caller.start()
-    deadline = time.monotonic() + 3
-    while not brain.writing() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert brain.writing() is True
-    caller.join(5)
-    assert seen[0] is not None and brain.writing() is False
-
-
 def test_what_it_has_read_does_not_stay_with_it(tmp_path):
     # «after a reading only words are taken» holds for one phrase; a session that keeps its talk would carry a
     # session's text into the next phrases, where actions are taken again. After a reading it is let go, and a fresh

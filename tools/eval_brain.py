@@ -1,10 +1,12 @@
-"""How well a brain model routes your words: 16 typical phrases over invented sessions, the real prompt and tools.
+"""How well walkie's brain routes your words: 16 typical phrases over invented sessions, the real prompt and tools,
+the live Claude Code session walkie thinks with (on your Claude subscription).
 
-    python tools/eval_brain.py            # every model walkie is configured with (main, spare), one by one
+    python tools/eval_brain.py            # one round
     python tools/eval_brain.py 3          # three rounds
 
-Prints what each phrase became, then «right N of M» and the median latency per model. Nothing is sent anywhere
-but to the model: the sessions are invented and the actions are only looked at.
+Prints what each phrase became and how soon the brain's first word (or its decision) came, then «right N of M» and
+the median. Nothing is sent anywhere but to the model: the sessions are invented and the actions are only looked at.
+Each phrase is asked of a fresh session: no phrase hears another.
 """
 from __future__ import annotations
 
@@ -15,12 +17,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from walkie.brain import Brain, View, load_prompt  # noqa: E402
+from walkie.brain import Brain, View, for_speech, load_prompt  # noqa: E402
+from walkie.claude_live import LiveClaude  # noqa: E402
 from walkie.config import Config  # noqa: E402
-from walkie.llm import make_models  # noqa: E402
 from walkie.sessions import Session  # noqa: E402
 
-PAUSE_S = 4.5  # free tiers allow ~15 calls a minute
+SAID_S = 30.0  # the words being written are waited for this long
 
 
 def view() -> View:
@@ -65,24 +67,29 @@ def main(rounds: int = 1) -> int:
     if hasattr(sys.stdout, "reconfigure"):  # a Windows console in cp1251/cp1252 cannot print ✓ or «»
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     config = Config.load()
-    models = make_models(config)
-    if not models:
-        print("No brain configured: set GEMINI_API_KEY or WALKIE_LLM_URL + WALKIE_LLM_MODEL.")
+    if not config.claude_exe():
+        print("Claude Code not found: install it and sign in with your Claude subscription, or set WALKIE_CLAUDE.")
         return 2
     system = load_prompt(config.home, config.name, tags=True)
-    for model in models:
-        right, times = 0, []
+    model = LiveClaude(config.home / "brain-eval", config.claude_exe, clean=lambda text: for_speech(text, None))
+    right, times = 0, []
+    try:
         for phrase, check, *called in [case for case in CASES for _ in range(rounds)]:
-            brain = Brain([model], system)
+            brain = Brain(model, system)
             started = time.monotonic()
             decision = brain.decide(phrase, view(), called=called[0] if called else True)
             times.append(time.monotonic() - started)
+            if decision.stream is not None:
+                decision.say = decision.stream.text(SAID_S)
             ok = decision.ok and check(decision)
             right += ok
             acts = ", ".join(f"{a.kind}:{a.session or ''}:{a.text[:30]}" for a in decision.actions)
             print(f"{'✓' if ok else '✗'} {times[-1]:4.1f}s  «{phrase}» → {decision.say[:90]!r} [{acts}]")
-            time.sleep(PAUSE_S)
-        print(f"\n{model.name}: right {right} of {len(CASES) * rounds}, median {statistics.median(times):.2f} s\n")
+            model.close()
+    finally:
+        model.close()
+    print(f"\n{model.name}: right {right} of {len(CASES) * rounds}, first word or decision: median "
+          f"{statistics.median(times):.2f} s\n")
     return 0
 
 

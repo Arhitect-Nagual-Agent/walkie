@@ -70,6 +70,7 @@ SPOKEN_PATH = re.compile(r"\s*\(\s*`[^`]*[\\/][^`]*`\s*\)|\s*`[^`]*[\\/][^`]*`")
 ACK, FILLER = "Yes?", "One sec."
 About = tuple[str, str, str]  # what news is about: «asking» / «waiting» / «done», the session, the call asked for
 NO_BRAIN = "My brain isn't answering right now, so I did nothing."
+NO_LIMIT = "My Claude subscription has hit its limit, so I did nothing."  # said as what it is, not as a failure
 DEAF = "I couldn't hear that — the speech recognition failed. Say it again?"
 
 
@@ -233,8 +234,9 @@ class Radio:
 
     def act(self, decision: Decision, words: str = "") -> tuple[str, bool]:
         if not decision.ok:
-            return NO_BRAIN, False
-        said, end = [decision.say] if decision.say else [], False
+            return (NO_LIMIT if decision.limited else NO_BRAIN), False
+        say = decision.stream.text(MAX_SAY_S) if decision.stream is not None else decision.say  # its words, whole
+        said, end = [say] if say else [], False
         again = bool(AGAIN.search(words))
         confirm = decision.confirm
         if confirm is not None and self._just_sent(confirm, again):

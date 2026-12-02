@@ -6,8 +6,9 @@ import pytest
 
 import walkie.radio as radio_module
 from walkie.brain import Action, Decision
-from walkie.radio import NO_BRAIN, Radio, news_of, without_name
+from walkie.radio import NO_BRAIN, NO_LIMIT, Radio, news_of, without_name
 from walkie.sessions import Event, Session
+from walkie.speech import Speech
 
 WAKE = 7777  # a frame whose first sample is this is «Hey Jarvis»
 
@@ -295,6 +296,25 @@ def test_a_brain_that_does_not_answer_is_said_so():
     radio, parts = make(mic, ["hi"], Decision(ok=False))
     radio.step()
     assert parts["voice"].said == [NO_BRAIN]
+
+
+def test_the_subscriptions_limit_is_said_as_what_it_is():
+    # «not answering» would send you looking for a broken network
+    mic = FakeMic(wake_frame(), voice(), voice(), silence())
+    radio, parts = make(mic, ["hi"], Decision(ok=False, limited=True))
+    radio.step()
+    assert parts["voice"].said == [NO_LIMIT]
+
+
+def test_the_brains_words_as_it_writes_them_are_said_and_remembered():
+    speech = Speech()
+    speech.add("The backend is idle.")
+    speech.end()
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), ["how's the backend?"],
+                        Decision(stream=speech))
+    radio.step()
+    assert parts["voice"].said == ["The backend is idle."]
+    assert parts["brain"].remembered == [("how's the backend?", "The backend is idle.")]
 
 
 def test_talking_over_walkie_cuts_it_short():
