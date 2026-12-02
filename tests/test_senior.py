@@ -17,12 +17,70 @@ class FakeRun:
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(self.answer), stderr="")
 
 
-def ask(senior: Senior, question: str, folders) -> str:
+def ask(senior: Senior, question: str, folders, words: str = "") -> str:
     said = []
     done = threading.Event()
-    assert senior.ask(question, "digest", folders, lambda s: (said.append(s), done.set())) == ""
+    assert senior.ask(question, "digest", folders, lambda s: (said.append(s), done.set()), words=words) == ""
     assert done.wait(5)
     return said[0]
+
+
+def test_the_answer_comes_in_two_fields_the_point_to_say_and_the_details_to_read(tmp_path: Path):
+    # 0.1.3 said the first lines of the senior's text, and they were often its preamble («I looked into it…»): now it
+    # answers by a schema, what is said apart from what is read
+    run = FakeRun({"session_id": "s", "result": "", "structured_output": {
+        "spoken": "Two things are left: the docs and the tests.", "note": "## Docs\nThe API page is out of date."}})
+    said = ask(Senior(tmp_path / "s", tmp_path / "notes", exe=lambda: "claude", runner=run,
+                      flags=lambda exe: {"--json-schema"}), "what's left?", [])
+    assert said == "The senior: Two things are left: the docs and the tests. The rest is in the note."
+    command = run.commands[0]
+    schema = json.loads(command[command.index("--json-schema") + 1])
+    assert schema["required"] == ["spoken", "note"] and command[command.index("--json-schema") + 1].isascii()
+    note = next((tmp_path / "notes").glob("*.md")).read_text(encoding="utf-8")
+    assert "Two things are left" in note and "The API page is out of date." in note
+    run.answer = {"session_id": "s", "result": "", "structured_output": {"spoken": "Nothing is left.", "note": ""}}
+    assert ask(Senior(tmp_path / "s", tmp_path / "notes", exe=lambda: "claude", runner=run,
+                      flags=lambda exe: {"--json-schema"}), "and now?", []) == "The senior: Nothing is left."
+
+
+def test_a_claude_code_without_the_schema_is_still_understood(tmp_path: Path):
+    # --json-schema is given only where Claude Code's --help lists it; without it the answer is read from its text: a
+    # JSON of the two fields (fenced or not), else the first paragraph is said and the rest kept
+    def said(result: str) -> str:
+        run = FakeRun({"session_id": "s", "result": result})
+        answer = ask(Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run,
+                            flags=lambda exe: set()), "q", [])
+        assert "--json-schema" not in run.commands[0]
+        return answer
+
+    assert said('{"spoken": "Yes, they match.", "note": ""}') == "The senior: Yes, they match."
+    assert said('```json\n{"spoken": "Yes.", "note": "Both say 20."}\n```') == "The senior: Yes. The rest is in the note."
+    assert said("No.\n\nThe docs say 20, the code 50.") == "The senior: No. The rest is in the note."
+
+
+def test_the_senior_gets_your_own_words_beside_the_question(tmp_path: Path):
+    # the private build, 01.12: «look into yourself… you may even bring in the senior» reached its senior only as the
+    # fast model's «Explore the assistant's environment…» — what you said goes along, as you said it
+    run = FakeRun({"session_id": "s", "result": "ok"})
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, flags=lambda exe: set())
+    ask(senior, "Explore the backend session's last change", [], words="look at what backend did last, ask the senior")
+    prompt = run.kwargs[0]["input"]
+    assert "Explore the backend session's last change" in prompt
+    assert "look at what backend did last, ask the senior" in prompt
+    ask(senior, "Compare the two sessions.", [], words="compare the two sessions")  # the same words: said once
+    assert run.kwargs[1]["input"].lower().count("compare the two sessions") == 1
+
+
+def test_the_seniors_runs_carry_nothing_of_a_session_and_no_api_key(tmp_path: Path, monkeypatch):
+    # walkie started from a Claude Code session's terminal: that session's plugins and its API key stay out (it would
+    # bill the senior per token, not your subscription)
+    for name, value in (("ANTHROPIC_API_KEY", "sk"), ("CLAUDE_CODE_PLUGIN_DIRS", "x"), ("CLAUDE_CODE_ENTRYPOINT", "y")):
+        monkeypatch.setenv(name, value)
+    run = FakeRun({"session_id": "s", "result": "ok"})
+    ask(Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, flags=lambda exe: set()), "q", [])
+    env = run.kwargs[0]["env"]
+    assert env["WALKIE_LINK"] == "0"
+    assert not {"ANTHROPIC_API_KEY", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_ENTRYPOINT"} & set(env)
 
 
 def test_the_senior_reads_only_and_resumes_its_own_conversation(tmp_path: Path):

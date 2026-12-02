@@ -98,7 +98,7 @@ class Radio:
         self._threads: list[tuple[str, str]] = []
         self._news: collections.deque[tuple[float, str, About | None]] = collections.deque()
         self._news_lock = threading.Lock()
-        self._pending: tuple[Action, float] | None = None
+        self._pending: tuple[Action, float, str] | None = None  # what waits for your «yes», since when, your words
         self._dictating: tuple[Action, float] | None = None
         self._floor = collections.deque(maxlen=125)  # 10 s of the room's loudness
         self._recent = collections.deque(maxlen=PREROLL_FRAMES)
@@ -228,10 +228,10 @@ class Radio:
                 return "Okay, dropped." if CANCEL.match(words) else self.hands.do(replace(action, text=words),
                                                                                     self.sessions)
         if self._pending is not None:
-            action, at = self._pending
+            action, at, asked = self._pending
             self._pending = None
             if now - at <= CONFIRM_S and YES.match(words):
-                return self._do(action)
+                return self._do(action, asked)
         return None
 
     def think(self, words: str, called: bool) -> Decision:
@@ -260,28 +260,29 @@ class Radio:
             elif self._just_sent(action, again):
                 said.append(f"Already sent that to {called_name(action.name)}.")
             else:
-                said.append(self._do(action))
+                said.append(self._do(action, words))
         if confirm is not None:
-            self._pending = (confirm, self.clock())
+            self._pending = (confirm, self.clock(), words)
         if decision.dictate is not None:
             self._dictating = (decision.dictate, self.clock())
         return " ".join(s for s in said if s), end
 
-    def _do(self, action: Action) -> str:
-        return self.ask_senior(action.text) if action.kind == "senior" else self.hands.do(action, self.sessions)
+    def _do(self, action: Action, words: str = "") -> str:
+        """``words`` — what you said that the action came of: the senior gets them beside the brain's question."""
+        return self.ask_senior(action.text, words) if action.kind == "senior" else self.hands.do(action, self.sessions)
 
     def _just_sent(self, action: Action, again: bool) -> bool:
         """A text to a session that went into it a moment ago, and you did not ask for it again."""
         return action.kind == "send" and not again and self.hands.sent_lately(action)
 
-    def ask_senior(self, question: str) -> str:
+    def ask_senior(self, question: str, words: str = "") -> str:
         if self.senior is None:
             return "The senior is off — set WALKIE_SENIOR=1 and install Claude Code."
         view = self.view()
         folders = {Path(s.cwd) for s in view.sessions if s.cwd}
         folders |= {Path(s.path).parent for s in view.sessions if s.path}  # their transcripts
         busy = self.senior.ask(question, digest(view, names_of(view)), sorted(folders | set(self.senior_dirs)),
-                               done=lambda said: self._tell(said, first=True))
+                               done=lambda said: self._tell(said, first=True), words=words)
         return busy or "I asked the senior. I'll tell you when it answers."
 
     def view(self) -> View:

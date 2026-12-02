@@ -486,10 +486,11 @@ def test_the_call_itself_is_not_part_of_your_words():
 
 class FakeSenior:
     def __init__(self):
-        self.asked = []
+        self.asked, self.words = [], []
 
-    def ask(self, question, context, folders, done):
+    def ask(self, question, context, folders, done, words=""):
         self.asked.append(question)
+        self.words.append(words)
         return ""
 
 
@@ -660,7 +661,19 @@ def test_a_permission_told_while_the_sessions_were_read_is_still_said():
 def test_a_confirmed_question_goes_to_the_senior():
     pending = Action("senior", text="compare the sessions")
     mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
-    radio, parts = make(mic, ["compare the sessions", "yes"], Decision(say="Ask the senior?", confirm=pending))
+    radio, parts = make(mic, ["compare what the sessions did", "yes"],
+                        Decision(say="Ask the senior?", confirm=pending))
     radio.senior = FakeSenior()
     radio.step()
     assert radio.senior.asked == ["compare the sessions"]
+    assert radio.senior.words == ["compare what the sessions did"]  # what you asked, not your «yes»
+
+
+def test_the_senior_gets_your_own_words_with_the_brains_question():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["Look at what backend did last, ask the senior"],
+                        Decision(actions=[Action("senior", text="Explore the backend session's last change")]))
+    radio.senior = FakeSenior()
+    radio.step()
+    assert radio.senior.asked == ["Explore the backend session's last change"]
+    assert radio.senior.words == ["Look at what backend did last, ask the senior"]
