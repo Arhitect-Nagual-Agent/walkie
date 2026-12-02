@@ -5,6 +5,7 @@ import pytest
 
 from walkie.brain import Brain, View, asks, digest, for_speech, load_prompt, names_of
 from walkie.llm import Reply
+from walkie.redact import HIDDEN, NO_MAIL
 from walkie.sessions import Session
 
 NOW = 1_800_000_000.0
@@ -228,6 +229,23 @@ def test_a_name_with_underscores_is_said_as_words():
 
 def test_tags_are_dropped_for_a_voice_without_them():
     assert for_speech("[warmly] Nice work.", tags=False) == "Nice work."
+
+
+def test_no_key_and_no_mail_address_is_said():
+    # what walkie says goes to ElevenLabs; Claude Code puts the account's e-mail into the brain's own context
+    key = "sk-ant-api03-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+    said = for_speech(f"The key {key} is in .env, and you are signed in as jane@example.com.")
+    assert "sk-ant" not in said and "jane@" not in said and HIDDEN in said and NO_MAIL in said
+
+
+def test_code_addresses_and_list_marks_are_not_said():
+    said = for_speech("Done:\n- tests pass\n1. see https://example.com/run/7\n```python\nprint(1)\n```\nPushed.")
+    assert said == "Done: tests pass see Pushed."
+
+
+def test_no_limit_means_the_text_is_not_cut():
+    text = "One sentence. " * 60
+    assert for_speech(text, None) == text.strip()
 
 
 # --- the gates against everyday phrases (the code review's traps) ---

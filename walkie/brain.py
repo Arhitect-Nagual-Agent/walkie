@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Literal
 
 from walkie.llm import Model, Tool
+from walkie.redact import no_mail, redact
 from walkie.sessions import Session, permission_words
 
 log = logging.getLogger("walkie")
@@ -116,6 +117,10 @@ CALLED = "(called by name) "
 MARKDOWN = re.compile(r"[*_#`>|]+")
 JOINED = re.compile(r"(?<=[^\W_])_(?=[^\W_])")  # «list_users» is said «list users», not «listusers»
 LINK = re.compile(r"\[([^\]\n]+)\]\([^)\n]*\)")  # «[docs/api.md](C:/…/api.md)» is said «docs/api.md»
+CODE = re.compile(r"```.*?```", re.S)
+URL = re.compile(r"https?://\S+")
+LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+", re.M)
+SPACE_BEFORE = re.compile(r"\s+([.,!?:;])")
 TAG = re.compile(r"\[([a-z][a-z ]{1,20})\]")
 VOICE_TAGS = ("deadpan", "sarcastic", "chuckles", "warmly", "impressed", "curious")
 
@@ -572,8 +577,10 @@ def _asked(text: str) -> str:
     return quoted if quoted[:-1].rstrip().endswith("?") else quoted + "?"
 
 
-def for_speech(text: str, limit: int = SPOKEN_CHARS, tags: bool = True) -> str:
-    """What may be said aloud: no markdown, one known intonation tag at most, cut at a sentence near ``limit``."""
+def for_speech(text: str, limit: int | None = SPOKEN_CHARS, tags: bool = True) -> str:
+    """What may be said aloud — and what is said goes to ElevenLabs: no key and no mail address (walkie.redact), no
+    markdown, code, link addresses or list marks, one known intonation tag at most, cut at a sentence near ``limit``
+    (None: not cut — an answer said as it comes has its own limit, walkie.speech)."""
     kept = [0]
 
     def tag(match: re.Match) -> str:
@@ -582,9 +589,10 @@ def for_speech(text: str, limit: int = SPOKEN_CHARS, tags: bool = True) -> str:
             return match.group(0)
         return ""
 
-    text = TAG.sub(tag, MARKDOWN.sub("", JOINED.sub(" ", LINK.sub(r"\1", text))))
-    text = " ".join(text.split())
-    if len(text) <= limit:
+    text = URL.sub("", LINK.sub(r"\1", CODE.sub(" ", no_mail(redact(text)[0]))))
+    text = TAG.sub(tag, MARKDOWN.sub("", JOINED.sub(" ", LIST_MARK.sub("", text))))
+    text = SPACE_BEFORE.sub(r"\1", " ".join(text.split()))
+    if limit is None or len(text) <= limit:
         return text
     cut = text[:limit]
     end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
