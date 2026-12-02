@@ -185,6 +185,7 @@ def written(text, stream=None) -> Speech:
 class FakeBrain:
     def __init__(self, *decisions):
         self.decisions, self.heard, self.remembered = list(decisions), [], []
+        self.heard_when_cut = []  # what you heard of its words when your voice cut them; None — not cut
         self.readied = self.closed = 0
 
     def ready(self):
@@ -197,8 +198,9 @@ class FakeBrain:
         self.heard.append((words, called))
         return self.decisions.pop(0) if self.decisions else Decision()
 
-    def remember(self, at, heard, said):
+    def remember(self, at, heard, said, cut=None):
         self.remembered.append((heard, said))
+        self.heard_when_cut.append(cut)
 
     def note(self, at, news):
         self.remembered.append(("", news))
@@ -400,6 +402,7 @@ def test_the_brains_words_play_from_its_socket_and_are_remembered():
     radio.step()
     assert parts["voice"].said == [] and parts["speaker"].chunks > 0  # the socket's sound; nothing made over HTTP
     assert parts["brain"].remembered == [("how's the backend?", "The backend is idle.")]
+    assert parts["brain"].heard_when_cut == [None]  # heard to its end
 
 
 def test_words_with_no_socket_or_a_socket_that_gives_no_sound_are_said_the_plain_way():
@@ -427,6 +430,7 @@ def test_your_voice_over_the_answer_stops_it_and_what_you_heard_is_remembered():
     radio.step()
     assert talking.cuts == 1 and socket.closed and time.monotonic() - started < 2.0
     assert parts["brain"].remembered[0] == ("how's the backend?", "The backend is")
+    assert parts["brain"].heard_when_cut == ["The backend is"]  # the brain is told you cut it there
 
 
 def test_cut_before_any_of_its_sound_went_out_nothing_of_it_was_heard():
@@ -435,6 +439,18 @@ def test_cut_before_any_of_its_sound_went_out_nothing_of_it_was_heard():
     radio, parts = answered(written("The backend is idle.", FakeStream()), speaker=talking, mic=mic)
     radio.step()
     assert parts["brain"].remembered[0] == ("how's the backend?", "")
+    assert parts["brain"].heard_when_cut == [""]  # …and that you heard none of it (the review of 02.12)
+
+
+def test_words_that_broke_off_are_followed_by_saying_the_brain_is_not_answering():
+    # the review of 02.12: its Claude Code ended after «The backend works,» — the words stopped, and nothing said why
+    speech = Speech(stream=FakeStream())
+    speech.add("The backend works, ")
+    speech.end(failed=True)
+    radio, parts = answered(speech)
+    radio.step()
+    assert parts["voice"].said == [NO_BRAIN]
+    assert parts["brain"].remembered == [("how's the backend?", f"The backend works, {NO_BRAIN}")]
 
 
 def test_the_tab_it_read_is_shown_before_its_words():

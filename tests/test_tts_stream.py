@@ -149,8 +149,9 @@ def test_what_had_begun_by_a_moment_is_known_from_the_characters_timing():
     stream.feed("Backen")
     stream.end()
     gathered(stream)
-    assert stream.spoken(0.0) == 1 and stream.spoken(0.09) == 3 and stream.spoken(0.26) == 5
-    assert stream.spoken(5.0) == 6
+    assert stream.spoken(0.09) == 3 and stream.spoken(0.26) == 5 and stream.spoken(5.0) == 6
+    # a character is heard once its sound has begun: cut at the very start (the review of 02.12), none of it was
+    assert stream.spoken(0.0) == 0 and stream.spoken(0.04) == 1 and stream.spoken(0.041) == 2
 
 
 def test_without_timings_nothing_is_claimed():

@@ -50,6 +50,9 @@ MAX_STEPS = 3  # a read, another read, then words
 DEADLINE_S = 12.0  # the brain's first word, or its decision, begins within this — a session started cold included
 HISTORY_S = 30 * 60
 HISTORY_TURNS = 40
+# your voice cut its answer (walkie.radio): told to the session after what you heard of it, or it takes it as heard
+CUT_SHORT = "(the user cut your answer short: they did not hear the rest of it)"
+CUT_UNHEARD = "(the user cut in before hearing any of your answer)"
 SPOKEN_CHARS = 400
 READ_CHARS = 12_000
 COMMANDS = ("compact", "clear", "model", "effort", "goal", "plan", "review", "status", "btw", "rename", "context")
@@ -394,18 +397,22 @@ class Brain:
         """walkie stops: the session is let go."""
         self._model.close()
 
-    def remember(self, at: float, heard: str, said: str) -> None:
+    def remember(self, at: float, heard: str, said: str, cut: str | None = None) -> None:
         """What was heard and said, for the next phrases — told to the session too, which leaves out what it knows
-        already (your phrase it was asked, its own words as it wrote them). Nothing heard: walkie spoke on its own —
-        that is news."""
+        already (your phrase it was asked, its own words as it wrote them). ``cut`` — your voice cut its answer: what
+        you heard of its words ("" — none); the session is told so, or it would take its whole answer as heard.
+        Nothing heard: walkie spoke on its own — that is news."""
         if not heard:
             self.note(at, said)
             return
-        self._history.append((at, heard, said))
+        note = "" if cut is None else (CUT_SHORT if cut.strip() else CUT_UNHEARD)
+        self._history.append((at, heard, " ".join(part for part in (said, note) if part)))
         del self._history[:-HISTORY_TURNS]
         self._model.hear("user", heard)
         if said:
             self._model.hear("model", said)
+        if note:
+            self._model.hear("model", note)
 
     def note(self, at: float, news: str) -> None:
         """News walkie said on its own. It quotes what agents wrote, so it goes to the model as data in the next

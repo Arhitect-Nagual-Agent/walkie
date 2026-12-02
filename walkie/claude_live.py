@@ -57,8 +57,9 @@ def _plain(text: str) -> str:
 class _Turn:
     """One message and its answer: words (a Speech) or a JSON, as the model's first sign says."""
 
-    def __init__(self, stream) -> None:
+    def __init__(self, stream, deadline: float | None = None) -> None:
         self.stream = stream  # the voice's socket, opened with the question
+        self.deadline = deadline  # its first sign is due by then
         self.raw = ""
         self.mode: str | None = None  # "speech" | "json"
         self.speech: Speech | None = None
@@ -143,7 +144,7 @@ class LiveClaude:
         """What it has just read (a session's messages) must not stay with it: «after a reading only words are taken»
         holds for one phrase, and a session that keeps its talk would carry that text into the next ones, where
         actions are taken again. It is let go — once its answer is over — and a fresh one started at once: that one
-        is told the talk, not what was read."""
+        is told the talk, not what was read. A phrase that comes before its answer is over goes to a fresh one too."""
         with self._lock:
             session = self._session
             if session is None:
@@ -166,11 +167,16 @@ class LiveClaude:
         with self._lock:
             self._prompt = system
             session = self._ready(system)
+            if session is not None and session.retire:  # it is to go once its answer is over (it has read what must
+                self._cut_running(session)  # not stay, its talk has grown): you spoke before that — a fresh one
+                self._session = None
+                self._end(session)
+                session = self._start(system)
             if session is None:
                 return None
             self._cut_running(session)
             stream = self._open_voice()
-            turn = _Turn(stream)
+            turn = _Turn(stream, deadline)
             text = self._message(session, turns, tools, message)
             with session.lock:
                 session.turns.append(turn)
@@ -479,7 +485,8 @@ class LiveClaude:
                 log.exception("%s: the session's watch stumbled", self.name)
 
     def _watched(self, session: _Session) -> bool:
-        """One look at the session; True — it is gone (killed or let go)."""
+        """One look at the session; True — it is gone (killed or let go). The watch writes nothing itself: a Claude
+        Code that does not read its input would hold it on the write, and the watch is what kills such a one."""
         now = time.monotonic()
         with session.lock:
             head = session.turns[0] if session.turns else None
@@ -492,10 +499,15 @@ class LiveClaude:
                 log.warning("%s: an interrupted turn did not end: the process is killed", self.name)
                 self._kill(session)
                 return True
+        elif not head.began.is_set():
+            if head.deadline is not None and now > head.deadline + STOP_WAIT_S:  # past its deadline and not even
+                log.warning("%s: its message did not go in: the process is killed", self.name)  # interrupted: the
+                self._kill(session)  # message is still being written, into a Claude Code that does not read it
+                return True
         elif head.mode == "speech" and now - head.last > self._stall_s:
             log.warning("%s: its words stopped for %.0f s: the turn is interrupted", self.name, self._stall_s)
             head.cut_at = now
-            self._interrupt(session)
+            threading.Thread(target=self._interrupt, args=(session,), name="live-cut", daemon=True).start()
         return False
 
     def _let_go_idle(self, session: _Session) -> bool:

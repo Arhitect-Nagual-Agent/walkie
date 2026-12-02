@@ -211,7 +211,8 @@ class Radio:
         decision = self.think(words, called)
         said, end = self.act(decision, words)  # a tab it read is shown before its words
         if decision.stream is not None:  # its words, still being written: said as they come
-            self.brain.remember(now, words, self.say_speech(decision.stream, said))
+            said = self.say_speech(decision.stream, said)
+            self.brain.remember(now, words, said, decision.stream.heard)  # cut: what you heard of its words
             return end, False
         self.brain.remember(now, words, said)
         if said:
@@ -374,7 +375,8 @@ class Radio:
     def say_speech(self, speech: Speech, before: str = "") -> str:
         """The brain's words as it writes them, after walkie's own (``before``): its socket's sound as ElevenLabs
         makes it. A socket that gave no sound — or no socket — has the words said whole the plain way; one that
-        dropped in the middle, the rest of them. Your voice over it stops the sound and closes the socket. Returns
+        dropped in the middle, the rest of them. Your voice over it stops the sound and closes the socket. Words that
+        broke off (its Claude Code ended, its words stopped) are followed by NO_BRAIN — not left as a silence. Returns
         what you heard: all of it, or the words begun by the moment you spoke."""
         before = for_speech(before, tags=self.voice.tags)
         halt, given = threading.Event(), [0]  # your voice; the sound of ``before``
@@ -404,7 +406,12 @@ class Radio:
 
         log.info("saying the brain's words as it writes them")
         if self._play(chunks, halt):
-            return " ".join(part for part in (before, speech.text(0)) if part)
+            said = " ".join(part for part in (before, speech.text(0)) if part)
+            if speech.failed:
+                log.warning("the brain broke off in the middle of its words")
+                self.say(NO_BRAIN)
+                said = f"{said.rstrip()} {NO_BRAIN}".strip()
+            return said
         heard = speech.cut(max(0.0, self.speaker.played_s - given[0] / BYTES_PER_S))  # nothing more is said
         return " ".join(part for part in (before, heard) if part)
 

@@ -151,11 +151,12 @@ class TextStream:
             yield item
 
     def spoken(self, played_s: float) -> int | None:
-        """How many characters of what was fed had begun by ``played_s`` of its sound; None — no timings came."""
+        """How many characters of what was fed had begun by ``played_s`` of its sound — begun before it, not at it:
+        at 0 s nothing was heard; None — no timings came."""
         with self._lock:
             if not self._starts:
                 return None
-            return bisect.bisect_right(self._starts, played_s * 1000.0)
+            return bisect.bisect_left(self._starts, played_s * 1000.0)
 
     # --- inside ---
 
