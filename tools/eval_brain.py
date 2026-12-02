@@ -5,8 +5,9 @@ the live Claude Code session walkie thinks with (on your Claude subscription).
     python tools/eval_brain.py 3          # three rounds
 
 Prints what each phrase became and how soon the brain's first word (or its decision) came, then «right N of M» and
-the median. Nothing is sent anywhere but to the model: the sessions are invented and the actions are only looked at.
-Each phrase is asked of a fresh session: no phrase hears another.
+the medians. Nothing is sent anywhere but to the model: the sessions are invented and the actions are only looked at.
+Each phrase is asked of a fresh session, started WARM_S ahead as the wake word starts it: no phrase hears another, and
+the time is the one you wait after you stop talking.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from walkie.config import Config  # noqa: E402
 from walkie.sessions import Session  # noqa: E402
 
 SAID_S = 30.0  # the words being written are waited for this long
+WARM_S = 3.0  # the wake word starts the session: by the time you stop talking, a phrase later, it is up
 
 
 def view() -> View:
@@ -73,13 +75,16 @@ def main(rounds: int = 1) -> int:
     system = load_prompt(config.home, config.name, tags=True)
     model = LiveClaude(config.home / "brain-eval", config.claude_exe, model=config.brain_model,
                        clean=lambda text: for_speech(text, None))
-    right, times = 0, []
+    right, times, words, decisions = 0, [], [], []
     try:
         for phrase, check, *called in [case for case in CASES for _ in range(rounds)]:
             brain = Brain(model, system)
+            model.warm()
+            time.sleep(WARM_S)
             started = time.monotonic()
             decision = brain.decide(phrase, view(), called=called[0] if called else True)
             times.append(time.monotonic() - started)
+            (words if decision.stream is not None else decisions).append(times[-1])
             if decision.stream is not None:
                 decision.say = decision.stream.text(SAID_S)
             ok = decision.ok and check(decision)
@@ -89,8 +94,11 @@ def main(rounds: int = 1) -> int:
             model.close()
     finally:
         model.close()
-    print(f"\n{model.name}: right {right} of {len(CASES) * rounds}, first word or decision: median "
-          f"{statistics.median(times):.2f} s\n")
+    print(f"\n{model.name}: right {right} of {len(CASES) * rounds}; you stop talking → first word or decision: "
+          f"median {statistics.median(times):.2f} s (from {min(times):.2f} to {max(times):.2f})")
+    for name, kept in (("first words", words), ("decisions", decisions)):
+        if kept:
+            print(f"  {name}: median {statistics.median(kept):.2f} s of {len(kept)}")
     return 0
 
 
