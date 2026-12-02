@@ -345,8 +345,8 @@ class Radio:
                     committed = True
                 if elapsed >= MAX_PHRASE_S + RESULT_WAIT_S:
                     return "" if listener.failed else None
-        finally:
-            listener.close()
+        finally:  # closing its socket takes a quarter of a second (02.12): the phrase goes on to the brain meanwhile
+            threading.Thread(target=listener.close, name="stt-close", daemon=True).start()
 
     def _hear(self, frame: np.ndarray, speech: bool | None = None) -> None:
         level = rms(frame)

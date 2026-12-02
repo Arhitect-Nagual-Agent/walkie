@@ -311,6 +311,26 @@ def test_wake_word_then_a_question_is_answered_and_the_action_done():
     assert [a.text for a in parts["hands"].done] == ["add tests"]
 
 
+def test_the_brain_is_asked_without_waiting_for_the_recognition_to_close():
+    # measured 02.12 (tools/measure_voice.py): closing Scribe's socket took 0.25 s of every phrase, and the radio
+    # waited for it before it asked the brain
+    class SlowToClose(FakeListener):
+        def __init__(self, phrases):
+            super().__init__(phrases)
+            self.may_close, self.closed = threading.Event(), threading.Event()
+
+        def close(self):
+            self.may_close.wait(2)
+            self.closed.set()
+
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), [], Decision(say="Backend is at it."))
+    radio.listener = slow = SlowToClose(["what's the backend doing?"])
+    radio.step()
+    assert parts["brain"].heard == [("what's the backend doing?", True)] and not slow.closed.is_set()
+    slow.may_close.set()
+    assert slow.closed.wait(2)  # and the socket is closed all the same
+
+
 def test_a_pause_after_the_wake_word_gets_yes():
     mic = FakeMic(wake_frame(), *[silence()] * 3)
     radio, parts = make(mic, ["how's it going"], Decision(say="All quiet."))
