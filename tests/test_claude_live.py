@@ -423,8 +423,27 @@ def test_warm_starts_it_once_and_close_lets_it_go(tmp_path):
     brain.warm()
     assert len(started) == 1
     brain.close()
-    assert waiting.closed
+    assert waiting.closed and not waiting.killed  # its input ended, and it went by itself
     brain.close()
+
+
+def test_close_kills_a_claude_code_that_stays_before_walkie_goes(tmp_path):
+    # 02.12, the live evaluation: a brain's Claude Code outlived the program that had closed it — the thread meant to
+    # kill a process that stays dies with walkie. Closing is the last thing walkie does: it waits, then kills
+    import subprocess
+
+    class Staying(FakeClaude):
+        def wait(self, timeout=None):
+            if self.killed:
+                return self.returncode
+            time.sleep(min(timeout or 0, 0.3))
+            raise subprocess.TimeoutExpired("claude", timeout)
+
+    staying = Staying()
+    brain, _ = live(staying, tmp_path=tmp_path)
+    brain.warm()
+    brain.close()
+    assert staying.closed and staying.killed
 
 
 def test_a_changed_prompt_starts_a_new_session(tmp_path):

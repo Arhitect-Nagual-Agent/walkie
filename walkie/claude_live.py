@@ -39,6 +39,7 @@ IDLE_S = 300.0  # no phrase this long: the session is let go (a Claude Code proc
 STALL_S = 10.0  # its words stopped this long in the middle of an answer: the turn is interrupted
 WRITE_S = 60.0  # an answer being written is waited for this long in all (a long dictation comes back inside a JSON)
 STOP_WAIT_S = 2.0  # an interrupted turn that has not ended by then: the process is killed
+END_WAIT_S = 3.0  # Claude Code exits about a second after its input ends (2.1.334, 02.12); one that has not is killed
 WATCH_S = 0.25
 CONTEXT_TOKENS = 60000  # its talk has grown past this: a fresh session (its answers slow down with it)
 HEARD_KEPT = 40  # what happened since its last answer, at most this many lines
@@ -117,10 +118,12 @@ class LiveClaude:
                 self._ready(self._prompt)
 
     def close(self) -> None:
+        """Lets the session go and waits for its Claude Code to exit, killing one that stays: walkie stops right
+        after, and a thread left to wait for it would stop with walkie."""
         with self._lock:
             session, self._session = self._session, None
         if session is not None:
-            self._end(session)
+            self._end(session, wait=True)
 
     def hear(self, role: str, text: str) -> None:
         """Something of the talk it has not seen (walkie.brain.remember): told with its next message. Your phrase it
@@ -330,20 +333,24 @@ class LiveClaude:
         except Exception:  # noqa: BLE001 - whatever state it is in, it must not stay
             log.exception("%s: could not kill the process", self.name)
 
-    def _end(self, session: _Session) -> None:
-        """Lets the session go: its input ends and Claude Code exits by itself; killed if it has not in a while."""
+    def _end(self, session: _Session, wait: bool = False) -> None:
+        """Lets the session go: its input ends and Claude Code exits by itself; killed if it has not in END_WAIT_S —
+        waited for here when ``wait``, else in a thread of its own."""
         session.alive = False
         try:
             session.process.stdin.close()
         except Exception:  # noqa: BLE001
             pass
 
-        def wait() -> None:
+        def ended() -> None:
             try:
-                session.process.wait(timeout=5)
+                session.process.wait(timeout=END_WAIT_S)
             except Exception:  # noqa: BLE001 - it must not stay
                 self._kill(session)
-        threading.Thread(target=wait, name="live-end", daemon=True).start()
+        if wait:
+            ended()
+        else:
+            threading.Thread(target=ended, name="live-end", daemon=True).start()
 
     # --- its answers ---
 
