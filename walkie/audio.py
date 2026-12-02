@@ -20,6 +20,7 @@ import numpy as np
 log = logging.getLogger("walkie")
 
 RATE = 16_000
+BYTES_PER_S = RATE * 2
 FRAME = 1_280  # 80 ms: one wake-word score per frame
 QUEUE_FRAMES = 250  # 20 s of audio waits at most; older frames are dropped
 WRITE_SAMPLES = 1_600  # the speaker is fed 100 ms at a time, so a stop is heard at once
@@ -120,6 +121,7 @@ class Speaker:
         find_device(device, "output")  # a wrong name is said at start, not at the first phrase
         self._cut: threading.Event | None = None
         self._lock = threading.Lock()
+        self.played_s = 0.0  # the sound of this phrase (or the last one) gone to the device: what you heard of it
 
     def play(self, chunks: Iterable[bytes]) -> bool:
         """Plays 16 kHz int16 PCM as it arrives; True when played to the end, False when ``cut`` stopped it."""
@@ -128,6 +130,7 @@ class Speaker:
         cut = threading.Event()  # this phrase's own: a phrase cut earlier can never resume over this one
         with self._lock:
             self._cut = cut
+        self.played_s, written = 0.0, 0
         carry = b""
         with sd.RawOutputStream(samplerate=RATE, channels=1, dtype="int16",
                                 device=find_device(self._name, "output")) as stream:
@@ -139,7 +142,10 @@ class Speaker:
                     if cut.is_set():
                         stream.abort()
                         return False
-                    stream.write(data[at:at + WRITE_SAMPLES * 2])
+                    piece = data[at:at + WRITE_SAMPLES * 2]
+                    stream.write(piece)  # it waits while the device's buffer is full: written is nearly played
+                    written += len(piece)
+                    self.played_s = written / BYTES_PER_S
             if cut.is_set():
                 stream.abort()
                 return False

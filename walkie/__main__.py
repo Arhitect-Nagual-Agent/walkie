@@ -77,8 +77,9 @@ def build(config: Config):
     keyboard = make_keyboard() if config.codex_typing and "codex" in config.watch else None
     voice = make_voice(config)
     system = load_prompt(config.home, config.name, voice.tags, codex_typing=keyboard is not None)
-    # the brain: a live Claude Code session on your Claude subscription, in a folder of its own
-    model = LiveClaude(config.home / "brain", config.claude_exe,
+    # the brain: a live Claude Code session on your Claude subscription, in a folder of its own; its words go into
+    # the voice's socket as it writes them
+    model = LiveClaude(config.home / "brain", config.claude_exe, voice=voice.stream,
                        clean=lambda text: for_speech(text, None, tags=voice.tags))
     brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None)
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \

@@ -8,6 +8,9 @@ While idle, walkie says on its own what changed in your sessions — «Backend i
 one piece of news at a time, and leaves the line open a few seconds for your answer. You can talk over it: it stops
 and listens.
 
+The brain's answer is said while the brain writes it: its words go into ElevenLabs' socket, and the sound plays as it
+comes. Talk over it and it stops; the brain remembers only what you heard.
+
 Audio goes to the cloud only while you are talking to walkie: the wake word is heard on your machine, and a phrase
 is streamed to the speech recognition from the moment your voice rises above the room's noise — and closed again
 within seconds when no words come (a cough, a keyboard).
@@ -26,13 +29,17 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from walkie.audio import rms
+from walkie.audio import BYTES_PER_S, rms
 from walkie.brain import Action, Decision, View, digest, for_speech, names_of
 from walkie.hands import called_name
 from walkie.sessions import ASKING, Event, Session, permission_words
+
+if TYPE_CHECKING:
+    from walkie.speech import Speech
 
 log = logging.getLogger("walkie")
 
@@ -46,6 +53,7 @@ MAX_PHRASE_S = 60.0
 RESULT_WAIT_S = 4.0  # after you stop, the recognition's text comes within this
 FILLER_S = 2.5  # thinking longer than this, walkie says it is on it
 MAX_SAY_S = 120.0  # no phrase plays longer: a stuck audio device must not hang the radio
+SPEECH_WAIT_S = 15.0  # the brain's words its socket did not say are waited for this long, whole, then said
 CONFIRM_S = 60.0
 NEWS_MAX_AGE_S = 600.0
 PREROLL_FRAMES = 8  # 0.64 s before your voice rose are sent too — the start of the first word
@@ -108,6 +116,7 @@ class Radio:
                 self.step()
         finally:
             self.mic.stop()
+            self.brain.close()  # its Claude Code session goes with walkie
 
     def stop(self) -> None:
         self._stop.set()
@@ -162,6 +171,8 @@ class Radio:
         """Your phrases until you are done: the first within ``wait_s`` (with «Yes?» if you pause after the wake
         word), the next ones without the wake word while the line is open."""
         self.link.pace_s = TALK_PACE_S
+        if called:  # you are about to speak: the brain gets ready while you do
+            self.brain.ready()
         try:
             words = self.listen(wait_s, ack=ack)
             silent = deaf = 0
@@ -198,7 +209,10 @@ class Radio:
                 self.say(forced)
             return False, False
         decision = self.think(words, called)
-        said, end = self.act(decision, words)
+        said, end = self.act(decision, words)  # a tab it read is shown before its words
+        if decision.stream is not None:  # its words, still being written: said as they come
+            self.brain.remember(now, words, self.say_speech(decision.stream, said))
+            return end, False
         self.brain.remember(now, words, said)
         if said:
             self.say(said)
@@ -235,8 +249,7 @@ class Radio:
     def act(self, decision: Decision, words: str = "") -> tuple[str, bool]:
         if not decision.ok:
             return (NO_LIMIT if decision.limited else NO_BRAIN), False
-        say = decision.stream.text(MAX_SAY_S) if decision.stream is not None else decision.say  # its words, whole
-        said, end = [say] if say else [], False
+        said, end = [decision.say] if decision.say else [], False
         again = bool(AGAIN.search(words))
         confirm = decision.confirm
         if confirm is not None and self._just_sent(confirm, again):
@@ -355,11 +368,52 @@ class Radio:
         if not text:
             return True
         log.info("saying %d chars", len(text))
+        return self._play(lambda: self.voice.speech(text), threading.Event(), interruptible)
+
+    def say_speech(self, speech: Speech, before: str = "") -> str:
+        """The brain's words as it writes them, after walkie's own (``before``): its socket's sound as ElevenLabs
+        makes it. A socket that gave no sound — or no socket — has the words said whole the plain way; one that
+        dropped in the middle, the rest of them. Your voice over it stops the sound and closes the socket. Returns
+        what you heard: all of it, or the words begun by the moment you spoke."""
+        before = for_speech(before, tags=self.voice.tags)
+        halt, given = threading.Event(), [0]  # your voice; the sound of ``before``
+
+        def chunks():
+            for chunk in self.voice.speech(before) if before else ():
+                given[0] += len(chunk)
+                yield chunk
+            stream, sounded = speech.stream, False
+            if stream is not None:
+                try:
+                    for chunk in stream.chunks(halt):
+                        sounded = True
+                        yield chunk
+                except Exception as error:  # noqa: BLE001 - the socket's failure: the words go the plain way
+                    log.warning("the voice's socket gave no sound (%s): the answer is said the plain way", error)
+                    stream.close()
+                if halt.is_set() or (sounded and not stream.broken):
+                    return
+            text = speech.text(SPEECH_WAIT_S)
+            if sounded:  # the connection dropped: what follows the characters ElevenLabs made is said the plain way
+                text = _after(text, stream.spoken(float("inf")))
+                log.warning("the voice's socket broke off: %s", "the rest is said the plain way" if text else
+                            "what it had made is not known, no more is said")
+            if text and not halt.is_set():
+                yield from self.voice.speech(text)
+
+        log.info("saying the brain's words as it writes them")
+        if self._play(chunks, halt):
+            return " ".join(part for part in (before, speech.text(0)) if part)
+        heard = speech.cut(max(0.0, self.speaker.played_s - given[0] / BYTES_PER_S))  # nothing more is said
+        return " ".join(part for part in (before, heard) if part)
+
+    def _play(self, chunks, halt: threading.Event, interruptible: bool = True) -> bool:
+        """Plays what ``chunks()`` gives; False when you talked over it (it stopped at once, ``halt`` set)."""
         finished: list[bool] = []
 
         def play() -> None:
             try:
-                finished.append(self.speaker.play(self.voice.speech(text)))
+                finished.append(self.speaker.play(chunks()))
             except Exception as error:  # noqa: BLE001 - said in the log plainly; the radio goes on
                 log.error("the voice failed: %s — check ELEVENLABS_API_KEY and WALKIE_VOICE", error)
                 finished.append(True)
@@ -372,6 +426,7 @@ class Radio:
         while player.is_alive():
             if time.monotonic() > deadline:  # the audio device hangs: give up the phrase, not the radio
                 log.warning("a phrase played longer than %.0f s: cut", MAX_SAY_S)
+                halt.set()
                 self.speaker.cut()
                 return True
             frame = self.mic.read(0.1)
@@ -381,6 +436,7 @@ class Radio:
             self._recent.append(frame)
             if loud >= BARGE_FRAMES:
                 log.info("talked over: stopping")
+                halt.set()
                 self.speaker.cut()
                 player.join(2.0)
                 return False
@@ -429,6 +485,17 @@ def still_true(about: About, sessions: list[Session]) -> bool:
     if kind == "waiting":
         return session.state == "waiting"
     return session.state != "working"
+
+
+def _after(text: str, count: int | None) -> str:
+    """What follows the first ``count`` characters of ``text`` — from the start of a word they end inside; "" when
+    ``count`` is not known."""
+    if count is None:
+        return ""
+    at = min(count, len(text))
+    if 0 < at < len(text) and not text[at - 1].isspace() and not text[at].isspace():
+        at = text.rfind(" ", 0, at) + 1
+    return text[at:].strip()
 
 
 def without_name(words: str, name: str) -> str:

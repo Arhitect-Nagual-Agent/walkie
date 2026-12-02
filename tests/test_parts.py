@@ -189,6 +189,43 @@ def test_scribe_keyterms_are_short_and_few():
     assert len(scribe._keyterms) <= 20 and all(len(t) <= 40 for t in scribe._keyterms)
 
 
+# --- the speaker: how much of a phrase has gone out (what you heard when your voice cut it) ---
+
+def test_the_speaker_counts_the_sound_it_has_played(monkeypatch):
+    import types
+
+    from walkie.audio import Speaker
+
+    class Device:
+        def __init__(self, **options):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            return False
+
+        def write(self, data):
+            if len(written) == talk_after[0]:  # this much gone out: you speak
+                speaker.cut()
+            written.append(len(data))
+
+        def abort(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(RawOutputStream=Device))
+    written: list[int] = []
+    talk_after = [3]
+    speaker = Speaker()
+    assert speaker.play([b"\x00\x00" * 16_000]) is False  # a second of sound, cut
+    assert speaker.played_s == pytest.approx(0.4)  # the fourth 0.1 s was written as the cut came
+    written.clear()
+    talk_after[0] = None
+    assert speaker.play([b"\x00\x00" * 8_000, b"\x00\x00" * 8_000]) is True
+    assert speaker.played_s == pytest.approx(1.0)  # each phrase counted from its own start
+
+
 # --- the command line ---
 
 def test_doctor_speaks_json_for_agents(tmp_path: Path, monkeypatch, capsys):

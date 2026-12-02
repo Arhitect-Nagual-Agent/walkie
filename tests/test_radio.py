@@ -9,6 +9,7 @@ from walkie.brain import Action, Decision
 from walkie.radio import NO_BRAIN, NO_LIMIT, Radio, news_of, without_name
 from walkie.sessions import Event, Session
 from walkie.speech import Speech
+from walkie.tts import StreamFailed
 
 WAKE = 7777  # a frame whose first sample is this is «Hey Jarvis»
 
@@ -109,14 +110,22 @@ class FakeVoice:
 
 
 class FakeSpeaker:
-    def __init__(self, slow=0.0):
-        self.slow, self.cuts = slow, 0
+    """Takes the sound in at once, then plays ``slow`` seconds unless cut. ``played_s`` — the sound gone out by
+    then; ``during`` — what happens while it plays (you start talking)."""
+
+    def __init__(self, slow=0.0, played_s=None, during=None):
+        self.slow, self.cuts, self.chunks, self.played_s = slow, 0, 0, 0.0
+        self._played_s, self._during = played_s, during
         self._cut = threading.Event()
 
     def play(self, chunks):
         self._cut.clear()
+        self.played_s = 0.0
         for _ in chunks:
-            pass
+            self.chunks += 1
+        self.played_s = self._played_s if self._played_s is not None else self.chunks * 0.01
+        if self._during is not None:
+            self._during()
         end = time.monotonic() + self.slow
         while time.monotonic() < end:
             if self._cut.is_set():
@@ -129,9 +138,60 @@ class FakeSpeaker:
         self._cut.set()
 
 
+class FakeStream:
+    """The voice's socket for one answer: a chunk of sound for each piece of words fed — or none at all (``fails``),
+    or the connection dropping after ``drops_after`` chunks, ElevenLabs having made ``made`` characters in all.
+    ``spoken`` — the characters begun by a moment of its sound, ten a second."""
+
+    def __init__(self, fails=False, drops_after=None, made=None):
+        self.fed, self.closed, self.broken = [], False, False
+        self.fails, self.drops_after, self.made = fails, drops_after, made
+
+    def feed(self, text):
+        self.fed.append(text)
+
+    def flush(self):
+        pass
+
+    def end(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    def chunks(self, halt=None):
+        if self.fails:
+            raise StreamFailed("no sound in 6 s of the words")
+        for count, _ in enumerate(list(self.fed)):
+            if self.drops_after is not None and count >= self.drops_after:
+                self.broken = True
+                return
+            yield b"\x00\x00" * 160
+
+    def spoken(self, played_s):
+        if self.made is not None and played_s > 1000:  # all it made before the connection dropped
+            return self.made
+        return int(played_s * 10)
+
+
+def written(text, stream=None) -> Speech:
+    """The brain's words, written to their end, into the voice's socket ``stream``."""
+    speech = Speech(stream=stream)
+    speech.add(text)
+    speech.end()
+    return speech
+
+
 class FakeBrain:
     def __init__(self, *decisions):
         self.decisions, self.heard, self.remembered = list(decisions), [], []
+        self.readied = self.closed = 0
+
+    def ready(self):
+        self.readied += 1
+
+    def close(self):
+        self.closed += 1
 
     def decide(self, words, view, called=False):
         self.heard.append((words, called))
@@ -306,15 +366,81 @@ def test_the_subscriptions_limit_is_said_as_what_it_is():
     assert parts["voice"].said == [NO_LIMIT]
 
 
-def test_the_brains_words_as_it_writes_them_are_said_and_remembered():
-    speech = Speech()
-    speech.add("The backend is idle.")
-    speech.end()
-    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), ["how's the backend?"],
-                        Decision(stream=speech))
+# --- the brain's words, said as it writes them: its socket's sound, cut by your voice ---
+
+def answered(speech, *actions, speaker=None, hands=None, mic=None):
+    """A radio asked «how's the backend?», its brain answering in these words as they are written."""
+    mic = mic or FakeMic(wake_frame(), voice(), voice(), silence())
+    return make(mic, ["how's the backend?"], Decision(stream=speech, actions=list(actions)), speaker=speaker,
+                hands=hands)
+
+
+def test_the_brains_words_play_from_its_socket_and_are_remembered():
+    radio, parts = answered(written("The backend is idle.", FakeStream()))
     radio.step()
-    assert parts["voice"].said == ["The backend is idle."]
+    assert parts["voice"].said == [] and parts["speaker"].chunks > 0  # the socket's sound; nothing made over HTTP
     assert parts["brain"].remembered == [("how's the backend?", "The backend is idle.")]
+
+
+def test_words_with_no_socket_or_a_socket_that_gives_no_sound_are_said_the_plain_way():
+    for socket in (None, FakeStream(fails=True)):
+        radio, parts = answered(written("The backend is idle.", socket))
+        radio.step()
+        assert parts["voice"].said == ["The backend is idle."]
+        assert parts["brain"].remembered == [("how's the backend?", "The backend is idle.")]
+
+
+def test_a_socket_that_drops_in_the_middle_has_the_rest_said_the_plain_way():
+    # ElevenLabs had made «The backend i» when the connection dropped: the rest goes from the word it broke off in
+    socket = FakeStream(drops_after=1, made=13)
+    radio, parts = answered(written("The backend is idle. Docs wait for you.", socket))
+    radio.step()
+    assert parts["voice"].said == ["is idle. Docs wait for you."]
+    assert parts["brain"].remembered == [("how's the backend?", "The backend is idle. Docs wait for you.")]
+
+
+def test_your_voice_over_the_answer_stops_it_and_what_you_heard_is_remembered():
+    mic, socket = FakeMic(wake_frame(), voice(), voice(), silence()), FakeStream()
+    talking = FakeSpeaker(slow=2.0, played_s=1.3, during=lambda: mic.feed(*[voice()] * 6))  # «The backend is» begun
+    radio, parts = answered(written("The backend is idle. Docs wait for you.", socket), speaker=talking, mic=mic)
+    started = time.monotonic()
+    radio.step()
+    assert talking.cuts == 1 and socket.closed and time.monotonic() - started < 2.0
+    assert parts["brain"].remembered[0] == ("how's the backend?", "The backend is")
+
+
+def test_cut_before_any_of_its_sound_went_out_nothing_of_it_was_heard():
+    mic = FakeMic(wake_frame(), voice(), voice(), silence())
+    talking = FakeSpeaker(slow=2.0, played_s=0.0, during=lambda: mic.feed(*[voice()] * 6))
+    radio, parts = answered(written("The backend is idle.", FakeStream()), speaker=talking, mic=mic)
+    radio.step()
+    assert parts["brain"].remembered[0] == ("how's the backend?", "")
+
+
+def test_the_tab_it_read_is_shown_before_its_words():
+    hands, shown_by_then = FakeHands(), []
+    speaker = FakeSpeaker(during=lambda: shown_by_then.append([a.kind for a in hands.done]))
+    radio, parts = answered(written("It wants to push.", FakeStream()), Action("show", "d1", "Docs", "claude"),
+                            speaker=speaker, hands=hands)
+    radio.step()
+    assert shown_by_then[0] == ["show"]
+
+
+def test_the_brain_starts_on_the_wake_word_and_is_let_go_when_walkie_stops():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice(), silence()), ["hi"], Decision(say="Hi."))
+    radio.step()
+    assert parts["brain"].readied == 1  # its start-up is over by the time you stop talking
+    radio.stop()
+    radio.run()
+    assert parts["brain"].closed == 1
+
+
+def test_news_heard_to_its_end_does_not_start_the_brain():
+    backend = Session(id="b1", title="Backend", last_text="All 42 tests pass.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("done", backend, 400)])
+    radio.poll()
+    radio.step()
+    assert parts["voice"].said == ["Backend is done: All 42 tests pass."] and parts["brain"].readied == 0
 
 
 def test_talking_over_walkie_cuts_it_short():
