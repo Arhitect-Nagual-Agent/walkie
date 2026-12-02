@@ -95,7 +95,7 @@ run at once and you want to know which one needs you.
 | | What for | Notes |
 |---|---|---|
 | **ElevenLabs API key** | **Scribe** (speech-to-text, realtime) and **Eleven v4** (the voice). Just the API — no ElevenLabs agent, no Conversational AI. | Billed by ElevenLabs on your plan: recognition only while you talk to walkie, speech only for its replies. |
-| **Claude Code, signed in with your Claude plan** | walkie's brain — a live session, Opus by default ([why](#why-a-live-claude-code-session)) — the senior, and the plugin that puts your words into sessions. | Any plan with Claude Code: Pro, Max, Ultra, Team or Enterprise (`claude auth login`). walkie hands Claude Code no API key, so the brain runs on your plan's limits — the ones your coding sessions use — and is never billed per token. The `claude` CLI is found on PATH, at the native installer's place or inside the VS Code extension — or set `WALKIE_CLAUDE`. Tested with 2.1.334; the plugin uses Claude Code's hooks-module API, which is young. |
+| **Claude Code, signed in with your Claude plan** | walkie's brain — a live session, Opus by default ([why](#why-a-live-claude-code-session)) — the senior, and the plugin that puts your words into sessions. | Any plan with Claude Code: Pro, Max, Ultra, Team or Enterprise (`claude auth login`). walkie hands Claude Code no API key, so while it is signed in with your Claude account the brain runs on your plan's limits — the ones your coding sessions use — and is never billed per token: `walkie doctor` checks how it is signed in, and `walkie run` warns when it isn't your Claude account. The `claude` CLI is found on PATH, at the native installer's place or inside the VS Code extension — or set `WALKIE_CLAUDE`. Tested with 2.1.334; the plugin uses Claude Code's hooks-module API, which is young. |
 | **VS Code** | Where walkie lives: it shows tabs, opens new and closed sessions, reaches Codex. | Without it, Claude Code in a terminal still gets the news and your words — no tabs, no Codex. |
 | **A headset** | Recommended. With speakers, set `WALKIE_BARGE_IN=0`. | |
 | Python 3.10+ | | macOS ships 3.9: `brew install python@3.12`. |
@@ -163,7 +163,7 @@ Prefer Claude Code's own plugin manager? `walkie setup --no-plugin`, then in a C
             senior  Claude Code, Opus, read-only ◀─ questions that take thought
 ```
 
-~5,000 lines of Python, a 300-line VS Code extension and a 200-line Claude Code plugin — one evening's read. Each
+~5,000 lines of Python, a 300-line VS Code extension and a 300-line Claude Code plugin — one evening's read. Each
 part is one file with one job:
 
 | File | Job |
@@ -314,12 +314,12 @@ What leaves your machine:
 On your machine: the link listens on `127.0.0.1` only, bound exclusively; every request and answer is signed with a
 token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux, like `config.env` with your key)
 that never goes on the wire. That token is the right to put prompts into your sessions as you: any program running
-as you can read it — your agents included. walkie's own Claude Code runs get no API key from your environment and
-nothing of the Claude Code session you started walkie from. The plugin never types — it hands Claude Code your
-prompt. The senior reads only your live sessions' folders and transcripts (and the folders in `WALKIE_SENIOR_DIRS`,
-if you list any), never your home folder, with a denylist of key-file names (`.env`, `*.pem`, `.ssh/`,
-`.credentials.json`, `auth.json`, …). A link inside a project that points outside it is not followed: Claude Code
-resolves it and refuses (checked with a junction on Windows).
+as you can read it — your agents included. walkie's own Claude Code runs get no API key, gateway or model setting
+from your environment, and nothing of the Claude Code session you started walkie from. The plugin never types — it
+hands Claude Code your prompt. The senior reads only your live sessions' folders and transcripts (and the folders in
+`WALKIE_SENIOR_DIRS`, if you list any), never your home folder, with a denylist of key-file names (`.env`, `*.pem`,
+`.ssh/`, `.credentials.json`, `auth.json`, …). A link inside a project that points outside it is not followed: Claude
+Code resolves it and refuses (checked with a junction on Windows).
 
 How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md).
 

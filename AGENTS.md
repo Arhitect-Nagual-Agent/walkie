@@ -71,10 +71,10 @@ A broken setting comes back as one check named `Settings` with the setting's nam
 | Failing check | Fix |
 |---|---|
 | ElevenLabs key | step 4 |
-| Claude subscription | not signed in: ask the user to run `claude auth login`; signed in with an API key: the brain won't bill per token — ask them to sign in with their Claude account |
+| Claude subscription | not signed in: ask the user to run `claude auth login`; signed in with an API key: the brain would be billed per token (`walkie run` warns, and starts) — ask them to sign in with their Claude account |
 | Wake-word models | rerun `walkie setup`; behind a proxy, download the three files listed in `walkie/wake.py` by hand into `~/.walkie/models` |
 | Audio | `walkie devices`; set `WALKIE_MIC` / `WALKIE_SPEAKER` in `config.env` to part of a device name |
-| Claude Code | not found: set `WALKIE_CLAUDE` in `~/.walkie/config.env` to the native `claude` executable; too old: `claude update` |
+| Claude Code | not found: set `WALKIE_CLAUDE` in `~/.walkie/config.env` to the native `claude` executable; an npm `.cmd`/`.bat`: `claude install` puts the native one into `~/.local/bin`, where walkie finds it — then remove `WALKIE_CLAUDE`; too old: `claude update` |
 | Old settings (optional) | the 0.1 brain's keys are still in `config.env`: walkie no longer reads them — delete those lines, with the user's yes |
 | Claude Code plugin | `walkie setup`; then restart the user's open Claude Code sessions (only new sessions load it) |
 | VS Code bridge | `walkie setup`, or install `~/.walkie/walkie-bridge-*.vsix` from VS Code's Extensions view («Install from VSIX…») |

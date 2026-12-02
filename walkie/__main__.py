@@ -30,6 +30,7 @@ from walkie.config import (
     claude_login,
     claude_on_path,
     claude_version,
+    is_shim,
     mask,
     set_value,
     write_private,
@@ -37,7 +38,10 @@ from walkie.config import (
 
 log = logging.getLogger("walkie")
 PLUGIN_NEEDS = (2, 1, 275)  # the first Claude Code with hooks modules, which the plugin is
+TESTED = (2, 1, 334)  # the newest Claude Code walkie was tested with
 SIGN_IN = "run `claude auth login` and sign in with your Claude account"
+NATIVE = ("is an npm .cmd/.bat shim, which runs through cmd.exe — walkie runs only a native Claude Code: `claude "
+          "install` puts one into ~/.local/bin, where walkie finds it (unset WALKIE_CLAUDE, or point it there)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -128,14 +132,24 @@ def run(config: Config, args) -> int:
         print("Claude Code not found: walkie thinks with it, on your Claude subscription. Install it and sign in, "
               "or set WALKIE_CLAUDE — see `walkie doctor`.")
         return 2
+    if is_shim(claude):
+        print(f"Claude Code {claude} {NATIVE}.")
+        return 2
     lacks = brain_lacks(claude)  # what can't be told is no reason not to start: the log says what failed
-    if lacks:
+    if lacks and not claude_version(claude) > TESTED:
         print(f"Claude Code {claude} is too old for walkie's brain (it has no {lacks[0]}): `claude update`.")
         return 2
+    if lacks:  # newer than walkie was tested with: its --help may only hide the flag, as it hides --system-prompt-file
+        print(f"Note: Claude Code {claude} doesn't list {lacks[0]} in its --help. It is newer than walkie was tested "
+              f"with ({'.'.join(map(str, TESTED))}) and may only hide it: starting — if walkie's brain doesn't answer, "
+              f"{config.home / 'walkie.log'} says why.")
     login = claude_login(claude)
     if login is not None and not login["loggedIn"]:
         print(f"Claude Code is not signed in: {SIGN_IN} — walkie's brain runs on your Claude subscription.")
         return 2
+    ok, said = subscription(login, config.brain_model)
+    if ok is False:  # signed in, not with your Claude account: said, not refused — `auth status` also sees an
+        print(f"Warning: {said}.")  # apiKeyHelper of your settings, which walkie's brain doesn't load
     problems = ensure_models(config.models_dir, config.wake_model)
     if problems:
         print("\n".join(problems))
@@ -230,10 +244,12 @@ def doctor(config: Config, args) -> int:
                                     "senior and the plugin need it")
     elif not os.path.isfile(claude):
         check("Claude Code", False, f"{claude} is not there — check WALKIE_CLAUDE")
+    elif is_shim(claude):  # not run at all, not even to ask its version
+        check("Claude Code", False, f"{claude} {NATIVE}")
     else:
         check("Claude Code", *claude_code(claude))
-    if claude and os.path.isfile(claude):
-        ok, said = subscription(claude, config.brain_model)
+    if claude and os.path.isfile(claude) and not is_shim(claude):
+        ok, said = subscription(claude_login(claude), config.brain_model)
         check("Claude subscription", bool(ok), said)
     else:
         check("Claude subscription", False, "needs Claude Code")
@@ -272,7 +288,8 @@ def doctor(config: Config, args) -> int:
 
 
 def brain_lacks(claude: str) -> list[str] | None:
-    """The flags walkie's brain can't run without that this Claude Code lacks; None — its --help could not be read."""
+    """The flags walkie's brain can't run without that this Claude Code's --help doesn't list; None — its --help could
+    not be read. One newer than walkie was tested with (TESTED) may only hide a flag from it."""
     flags = claude_flags(claude)
     return [flag for flag in REQUIRED_FLAGS if flag not in flags] if flags else None
 
@@ -284,9 +301,13 @@ def claude_code(claude: str) -> tuple[bool, str]:
     lacks = brain_lacks(claude)
     if lacks is None:
         return False, f"{said} — it did not answer `claude --help`"
-    if lacks:
+    if lacks and not version > TESTED:
         return False, f"{said} — too old for walkie's brain (it has no {lacks[0]}): `claude update`"
     notes = []
+    if lacks:
+        notes.append(f"its --help doesn't list {lacks[0]}: newer than walkie was tested with "
+                     f"({'.'.join(map(str, TESTED))}), it may only hide it — if walkie's brain doesn't answer, "
+                     "walkie.log says why")
     if "--safe-mode" not in claude_flags(claude):
         notes.append("no --safe-mode: your own CLAUDE.md and memory go into walkie's brain (`claude update`)")
     if version and version < PLUGIN_NEEDS:
@@ -301,10 +322,9 @@ def claude_code(claude: str) -> tuple[bool, str]:
     return True, "".join([said, *(f" — {note}" for note in notes)])
 
 
-def subscription(claude: str, model: str) -> tuple[bool | None, str]:
-    """doctor's «Claude subscription»: whether walkie's brain runs on your plan with this Claude Code, as `claude auth
-    status` says (never who you are); None — it could not say."""
-    login = claude_login(claude)
+def subscription(login: dict | None, model: str) -> tuple[bool | None, str]:
+    """doctor's «Claude subscription»: whether walkie's brain runs on your plan, as `claude auth status` says
+    (claude_login: never who you are); None — it could not say."""
     if login is None:
         return None, "Claude Code did not say how it is signed in (`claude auth status`)"
     if not login["loggedIn"]:

@@ -148,10 +148,10 @@ class Config:
         )
 
     def claude_exe(self) -> str | None:
-        """Claude Code's executable: WALKIE_CLAUDE if set; else the newest of `claude` on PATH, the native
-        installer's and the one inside the VS Code extension — an install that stopped updating lacks what walkie's
-        brain needs (--safe-mode keeps your own CLAUDE.md and memory out of it); of the same version, the one on PATH.
-        Never an npm .cmd/.bat shim: cmd.exe re-parses what it is given."""
+        """Claude Code's executable: WALKIE_CLAUDE if set, as it is (an npm .cmd/.bat shim there is refused by `walkie
+        run` and shown by doctor); else the newest of `claude` on PATH, the native installer's and the one inside the
+        VS Code extension — an install that stopped updating lacks what walkie's brain needs (--safe-mode keeps your
+        own CLAUDE.md and memory out of it); of the same version, the one on PATH. Never a shim of its own finding."""
         if self.claude:
             return self.claude
         exe = "claude.exe" if sys.platform == "win32" else "claude"
@@ -251,9 +251,14 @@ def _version(path: Path) -> tuple[int, ...]:
 
 
 # What of Claude Code's own variables walkie's Claude Code runs (the brain, the senior) are given: how to sign in with
-# your subscription, and where Git Bash is. Nothing of a session walkie may have been started from.
-OWN_RUN_KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
-API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # with one of these Claude Code bills per token, not your plan
+# your subscription, where Git Bash is, and that you want it to send nothing it doesn't need. Nothing of a session
+# walkie may have been started from.
+OWN_RUN_KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+# What they never get: the rest of Claude Code's variables; any ANTHROPIC_ one — a key or a token bills per token, a
+# gateway's address or headers would get your subscription's sign-in, a model name would put another model under
+# «opus»; how long it thinks before its first word, whether it caches
+OWN_RUN_DROPPED = re.compile(r"CLAUDE|ANTHROPIC_|MAX_THINKING_TOKENS$|DISABLE_PROMPT_CACHING", re.I)
 ASK_S = 20.0  # `--version`, `--help`, `auth status` answer within a second (02.12); one that hangs is not waited for
 # the brain's flags: what it can't run without (both Claude Codes of 02.12, 2.1.138 and 2.1.334, list them all in
 # --help; --system-prompt-file both have, unlisted), and what an older Claude Code lacks
@@ -266,14 +271,16 @@ _ASKED: dict[tuple, str] = {}
 
 
 def own_run_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment of walkie's own Claude Code runs. Started from a Claude Code session's terminal, walkie
-    inherits that session's variables — its plugins (CLAUDE_CODE_PLUGIN_DIRS: walkie's own plugin would load into
-    walkie's own brain), its effort, its id — and an API key in your environment would bill the brain per token. None
-    of Claude Code's variables go on but OWN_RUN_KEPT, and no API key at all: the brain runs on your Claude
+    """The environment of walkie's own Claude Code runs: yours — your PATH, your proxy and its certificates, the
+    telemetry you turned off — without what would change walkie's brain. Started from a Claude Code session's
+    terminal, walkie inherits that session's variables — its plugins (CLAUDE_CODE_PLUGIN_DIRS: walkie's own plugin
+    would load into walkie's own brain), its effort, its id, what its settings put into its environment; an API key in
+    your environment would bill the brain per token, an ANTHROPIC_BASE_URL would send your subscription's sign-in to
+    another server. None of them go on (OWN_RUN_DROPPED) but OWN_RUN_KEPT: the brain runs on your Claude
     subscription. WALKIE_LINK=0 keeps the run off walkie's link."""
     environ = os.environ if environ is None else environ
     kept = {name: value for name, value in environ.items()
-            if (not name.upper().startswith("CLAUDE") or name.upper() in OWN_RUN_KEPT) and name.upper() not in API_KEYS}
+            if name.upper() in OWN_RUN_KEPT or not OWN_RUN_DROPPED.match(name)}
     return {**kept, "WALKIE_LINK": "0"}
 
 
@@ -298,7 +305,13 @@ def claude_flags(exe: str) -> frozenset[str]:
 def claude_on_path() -> str | None:
     """The `claude` a terminal runs — never an npm .cmd/.bat shim."""
     found = shutil.which("claude")
-    return found if found and not found.lower().endswith((".cmd", ".bat")) else None
+    return found if found and not is_shim(found) else None
+
+
+def is_shim(exe: str) -> bool:
+    """An npm .cmd/.bat shim: Windows runs it through cmd.exe, which re-parses the command line it is given, and a
+    kill of it leaves the Claude Code it started running."""
+    return str(exe).lower().endswith((".cmd", ".bat"))
 
 
 def claude_login(exe: str) -> dict | None:

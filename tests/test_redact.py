@@ -24,6 +24,23 @@ def test_a_key_is_hidden_by_its_value(text):
     assert HIDDEN in hidden and count >= 1
 
 
+@pytest.mark.parametrize("text, secret", [
+    # «&» is a common sign in a made-up password (the review of 02.12): it ended the value, and a head shorter than 8
+    # signs passed as harmless — the password was said whole, or its tail was
+    ("password: abc&LongSecretTail9", "abc&LongSecretTail9"),
+    ("DB_PASSWORD=p&ssW0rdSecret42", "p&ssW0rdSecret42"),
+    ("export API_TOKEN=x&9fK2mQ7vL1pZ4", "x&9fK2mQ7vL1pZ4"),
+    ("password: Tr0ub4dor&3x", "Tr0ub4dor&3x"),
+])
+def test_a_password_with_an_ampersand_is_hidden_whole(text, secret):
+    assert redact(text) == (text.replace(secret, HIDDEN), 1)
+
+
+def test_in_an_address_the_next_parameter_is_not_part_of_the_token():
+    assert redact("https://api.example.com/v1?token=abcdef1234567890&page=2") == (
+        f"https://api.example.com/v1?token={HIDDEN}&page=2", 1)
+
+
 @pytest.mark.parametrize("text", [
     "MAX_TOKENS = 4096, three sessions, commit a1b2c3d, the key is in the vault",
     # what sessions write every day, quoted in walkie's news: not a key

@@ -28,7 +28,7 @@ are written), `redact.py` (no key or mail address is said), `audio.py`. Senior: 
   and `tests/test_bridge_contract.py` check it. Every request is signed and every answer proven; never add a path
   that skips it.
 - walkie's own Claude Code runs (the brain, the senior, `--help`, `auth status`) go through `config.own_run_env`: no
-  API key, nothing of the parent session. Never print or store what `claude auth status` says of who the user is.
+  `ANTHROPIC_*` (keys, gateways, model names), nothing of the parent session. Never a .cmd/.bat `claude`. Never print or store what `claude auth status` says of who the user is.
 - Code that holds backslashes (regexes) is written with a file-writing tool, never through a shell heredoc.
 - Don't add dependencies lightly; the core needs five.
 - No personal data, keys or real transcripts anywhere in the repository.

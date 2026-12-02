@@ -59,17 +59,22 @@ claude -p --model opus --effort low --system-prompt-file system.txt --tools "" -
        --input-format stream-json --output-format stream-json --include-partial-messages --verbose
 ```
 
-It runs in `~/.walkie/brain` — an empty folder, so no project's `CLAUDE.md` is read — with no API key in its
-environment and none of Claude Code's variables but `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN` and
-`CLAUDE_CODE_GIT_BASH_PATH` (`config.own_run_env`), and with `WALKIE_LINK=0`. `--effort`, `--safe-mode` and
-`--disable-slash-commands` are given where its `--help` lists them; a Claude Code without the others can't carry the
-brain, and `walkie run` says so. The wake word starts it, so its start-up is over by the time you stop talking; five
-minutes without a phrase let it go; past 60,000 tokens of talk, or once it has answered after reading a session, it is
-replaced by a fresh one. Closing it waits for Claude Code to exit (about a second) and kills one that stays.
+It runs in `~/.walkie/brain` — an empty folder, so no project's `CLAUDE.md` is read — with no `ANTHROPIC_*` variable
+in its environment (an API key, a gateway's address, a model name), no `MAX_THINKING_TOKENS` or
+`DISABLE_PROMPT_CACHING*`, none of Claude Code's variables but `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`CLAUDE_CODE_GIT_BASH_PATH` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` (`config.own_run_env`), and with
+`WALKIE_LINK=0`. `--effort`, `--safe-mode` and `--disable-slash-commands` are given where its `--help` lists them; a
+Claude Code without the others can't carry the brain, and `walkie run` says so (one newer than walkie was tested with
+may only hide a flag from its `--help`: walkie then warns and starts). The wake word starts it, so its start-up is over
+by the time you stop talking; five minutes without a phrase let it go; past 60,000 tokens of talk, or once it has
+answered after reading a session, it is replaced by a fresh one (a phrase that comes before that answer is over goes
+to a fresh one too). A Claude Code that doesn't take its message in time is killed. Closing it waits for Claude Code to
+exit (about a second) and kills one that stays.
 
 Every phrase becomes one message. A fresh session is told the last 30 minutes of conversation (40 exchanges at most)
 first; a running one only what happened since its last answer — what walkie really said: a question of its own, a
-refusal, what you heard of a cut answer. Then the tools it may use now, the digest and your words:
+refusal, what you heard of a cut answer and that you cut it (short, or before hearing any of it). Then the tools it
+may use now, the digest and your words:
 
 ```text
 Since your last answer:
@@ -179,7 +184,7 @@ it ends with) asks a question, or `AskUserQuestion` opens.
 `claude -p --model opus --tools Read,Grep,Glob --setting-sources project --strict-mcp-config --output-format json
 [--json-schema <spoken, note>] --add-dir <each live session's folder and its transcript's folder, and
 WALKIE_SENIOR_DIRS> [--resume <its own session>]`, with the question and the digest on **stdin** — never on the
-command line (an npm `claude.cmd` would run through `cmd.exe`, which re-parses it; the senior refuses a .cmd or .bat
+command line (an npm `claude.cmd` would run through `cmd.exe`, which re-parses it; walkie refuses a .cmd or .bat
 `claude` altogether). It runs in `~/.walkie/senior` with its own `CLAUDE.md` (its role) and `.claude/settings.json` (a
 denylist of key and credential file names, absolute and relative forms), in the environment of walkie's own runs: no
 API key, nothing of the session walkie was started from, `WALKIE_LINK=0` so its own run stays off the link. Your home
@@ -193,8 +198,9 @@ are saved to `~/.walkie/notes/<time>.md` without images or embedded tags.
 
 | What broke | What you hear |
 |---|---|
-| Claude Code missing, too old for the brain, or not signed in | `walkie run` doesn't start, and says which and what to run |
-| the brain didn't answer | "My brain isn't answering right now, so I did nothing." |
+| Claude Code missing, an npm `.cmd`, too old for the brain, or not signed in | `walkie run` doesn't start, and says which and what to run |
+| Claude Code signed in with an API key, or newer than walkie was tested with and not listing a flag | `walkie run` says so, and starts |
+| the brain didn't answer, or broke off in the middle of its words | "My brain isn't answering right now, so I did nothing." — after the words you heard |
 | your Claude plan's limit refused the brain | "My Claude subscription has hit its limit, so I did nothing." |
 | the voice's socket gave no sound, or broke off | the brain's words are said the plain way — the rest of them, when it broke off |
 | speech recognition failed | "I couldn't hear that — … Say it again?" (twice in a row: the line closes) |

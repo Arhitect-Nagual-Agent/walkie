@@ -29,9 +29,11 @@ SHAPES = [re.compile(p) for p in (
 BEARER = re.compile(r"(?i)\b(Bearer|Basic|Token)\s+(?!‹)([A-Za-z0-9._~+/=-]{12,})")
 # the password inside an address: postgres://app:<password>@db
 IN_ADDRESS = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)(?!‹)([^\s@/]+)(?=@)")
-# «NAME=value», «"name": "value"», «name: value» — when the name says it is a secret
+# «NAME=value», «"name": "value"», «name: value» — when the name says it is a secret. The value ends at a space, a
+# quote or «,;}», and at «&» only where an address's next parameter starts («?token=…&page=2»): «&» is a common sign
+# in a made-up password
 NAMED = re.compile(r"(?i)(\b[\w.-]*(?:key|token|secret|pass(?:w(?:or)?d)?|pwd|auth|cookie|credential|session)[\w.-]*"
-                   r"[\"']?\s*[:=]\s*[\"']?)(?!‹)(?!(?:Bearer|Basic|Token)\b)([^\s\"',;}&]+)")
+                   r"[\"']?\s*[:=]\s*[\"']?)(?!‹)(?!(?:Bearer|Basic|Token)\b)([^\s\"',;}]+?)(?=&\w+=|[\s\"',;}]|$)")
 # the same in Russian («пароль: котик2020», «ключ API = …»), the other language walkie's gates understand
 NAMED_RU = re.compile(r"(?i)(\b(?:пароль|пароля|ключ|ключа|токен|токена|секрет|пин-?код)\b[\w ]{0,12}?"
                       r"\s*[:=]\s*[\"']?)(?!‹)([^\s\"',;]+)")

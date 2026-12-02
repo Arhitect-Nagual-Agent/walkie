@@ -155,14 +155,22 @@ def test_a_claude_code_is_asked_once_per_file_and_again_after_a_failure(tmp_path
 
 def test_walkies_own_claude_code_runs_carry_only_how_to_sign_in_with_your_subscription():
     # walkie started from a Claude Code session's terminal inherits that session's variables (its plugins, its
-    # effort, its port); an API key would bill you per token instead of your subscription. What says how to sign in
-    # with your subscription, and where Git Bash is, goes on
+    # effort, its port, what its settings.json put into its environment); an API key would bill you per token instead
+    # of your subscription, a gateway's address would get your subscription's sign-in, a model name would put another
+    # model under «opus» (the review of 02.12). What says how to sign in with your subscription and where Git Bash
+    # is goes on, and what is yours: the proxy, its certificates, the telemetry you turned off
     env = own_run_env({"PATH": "p", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "claude-vscode",
                        "CLAUDE_CODE_PLUGIN_DIRS": "x", "CLAUDE_EFFORT": "max", "CLAUDE_CODE_SSE_PORT": "1234",
                        "ANTHROPIC_API_KEY": "sk", "ANTHROPIC_AUTH_TOKEN": "t", "CLAUDE_CODE_USE_BEDROCK": "1",
+                       "ANTHROPIC_BASE_URL": "https://gateway.example", "ANTHROPIC_CUSTOM_HEADERS": "X-Team: a",
+                       "ANTHROPIC_DEFAULT_OPUS_MODEL": "other", "ANTHROPIC_MODEL": "other",
+                       "MAX_THINKING_TOKENS": "31999", "DISABLE_PROMPT_CACHING": "1", "DISABLE_PROMPT_CACHING_OPUS": "1",
+                       "HTTPS_PROXY": "http://proxy:3128", "NODE_EXTRA_CA_CERTS": "ca.pem", "DISABLE_TELEMETRY": "1",
+                       "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                        "CLAUDE_CONFIG_DIR": "c", "CLAUDE_CODE_OAUTH_TOKEN": "o", "CLAUDE_CODE_GIT_BASH_PATH": "b"})
-    assert env == {"PATH": "p", "CLAUDE_CONFIG_DIR": "c", "CLAUDE_CODE_OAUTH_TOKEN": "o",
-                   "CLAUDE_CODE_GIT_BASH_PATH": "b", "WALKIE_LINK": "0"}
+    assert env == {"PATH": "p", "HTTPS_PROXY": "http://proxy:3128", "NODE_EXTRA_CA_CERTS": "ca.pem",
+                   "DISABLE_TELEMETRY": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CONFIG_DIR": "c",
+                   "CLAUDE_CODE_OAUTH_TOKEN": "o", "CLAUDE_CODE_GIT_BASH_PATH": "b", "WALKIE_LINK": "0"}
 
 
 def test_how_claude_code_is_signed_in_is_read_without_who_you_are(monkeypatch):
@@ -357,6 +365,10 @@ def test_doctor_tells_a_claude_code_too_old_for_the_brain(tmp_path: Path, monkey
     fake_claude(monkeypatch, tmp_path, version="2.1.300", help_text=HELP_FULL.replace("--safe-mode", "--other"))
     row = doctor_rows(main, capsys)["Claude Code"]  # it runs the brain, with your own CLAUDE.md and memory in it
     assert row["ok"] is True and "--safe-mode" in row["detail"] and "CLAUDE.md" in row["detail"]
+    fake_claude(monkeypatch, tmp_path, version="2.1.400",
+                help_text=HELP_FULL.replace("--include-partial-messages", "--partial"))
+    row = doctor_rows(main, capsys)["Claude Code"]  # newer than walkie was tested with: it may only hide the flag
+    assert row["ok"] is True and "--include-partial-messages" in row["detail"] and "2.1.334" in row["detail"]
 
 
 def test_doctor_warns_when_claude_code_is_too_old_for_the_plugin(tmp_path: Path, monkeypatch, capsys):
@@ -497,6 +509,60 @@ def test_run_starts_when_claude_code_cant_be_asked(tmp_path: Path, monkeypatch, 
     monkeypatch.setattr(cli, "build", taken)
     assert cli.main(["run"]) == 2
     assert "already running" in capsys.readouterr().out  # it got as far as starting
+
+
+@pytest.mark.parametrize("version, help_text, login, said", [
+    # signed in with a Console account, the brain is billed per token (the review of 02.12): said. Not refused:
+    # `auth status` also sees an apiKeyHelper of your settings, which walkie's brain doesn't load
+    ("2.1.334", HELP_FULL, {"loggedIn": True, "authMethod": "api_key"}, "billed per token"),
+    # newer than walkie was tested with, it may only hide a flag from its --help (2.1.334 hides --system-prompt-file):
+    # no `claude update` would help
+    ("2.1.400", HELP_FULL.replace("--include-partial-messages", "--partial"), SIGNED_IN, "--include-partial-messages"),
+])
+def test_run_warns_and_starts_when_what_claude_code_says_may_be_wrong(tmp_path: Path, monkeypatch, capsys, version,
+                                                                       help_text, login, said):
+    import walkie.__main__ as cli
+
+    def taken(config):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    fake_claude(monkeypatch, tmp_path, version=version, help_text=help_text, login=login)
+    monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
+    monkeypatch.setattr(cli, "build", taken)
+    assert cli.main(["run"]) == 2
+    out = capsys.readouterr().out
+    assert said in out and "already running" in out  # said, and it got as far as starting
+
+
+def test_an_npm_cmd_shim_set_in_walkie_claude_is_refused(tmp_path: Path, monkeypatch, capsys):
+    # the review of 02.12: WALKIE_CLAUDE=…\claude.cmd passed `run` and doctor, and the brain ran through cmd.exe —
+    # which re-parses its command line, and whose kill leaves the Claude Code it started running
+    import walkie.__main__ as cli
+
+    shim = tmp_path / "npm" / "claude.cmd"
+    shim.parent.mkdir()
+    shim.write_text("@node claude.js %*\n", encoding="utf-8")
+    ran = []
+
+    def run(command, **options):
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path / "w"))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.setenv("WALKIE_CLAUDE", str(shim))
+    monkeypatch.setattr("walkie.config.subprocess.run", run)
+    monkeypatch.setattr("walkie.wake.ensure_models", lambda folder, model, download=None: [])
+    monkeypatch.setattr(cli, "build", lambda config: pytest.fail("started"))
+    rows = doctor_rows(cli.main, capsys)
+    claude = rows["Claude Code"]
+    assert claude["ok"] is False and "claude.cmd" in claude["detail"] and "claude install" in claude["detail"]
+    assert rows["Claude subscription"]["ok"] is False
+    assert cli.main(["run"]) == 2
+    out = capsys.readouterr().out
+    assert "claude.cmd" in out and "claude install" in out
+    assert not any(str(shim) in command for command in ran)  # never run, not even to ask its version
 
 
 def test_run_needs_claude_code_and_the_elevenlabs_key_alone(tmp_path: Path, monkeypatch, capsys):
