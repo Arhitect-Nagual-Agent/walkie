@@ -155,7 +155,8 @@ A command nobody takes within the timeout is withdrawn, so it can't arrive later
 **Bridge side:** `GET /bridge/next?wait=25` is held until there's a command; `POST /bridge/hello`, `/bridge/tabs`,
 `/bridge/result`, `/bridge/bye`. The window that came in front last is the one walkie steers. The allowlist
 (`vscode/walkie-bridge/extension.js`, `RUN`) is exactly what walkie sends: `show`, `claude_open`, `claude_new`,
-`claude_last`, `codex_open`, `codex_sidebar`. A command VS Code holds (a dialog nobody answers) is answered after 6 s,
+`claude_last`, `codex_open`, `codex_sidebar`, `codex_new` (0.3.0: Codex's own `chatgpt.newChat`; the task is then typed
+into it like any Codex message). A command VS Code holds (a dialog nobody answers) is answered after 6 s,
 before walkie stops waiting at 8.
 
 ## The eyes (walkie/sessions.py)

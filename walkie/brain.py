@@ -114,6 +114,9 @@ COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
 }.items()}
 # wipes a conversation; sets a session working on its own; writes the project's CLAUDE.md: always asked first
 CONFIRMED_COMMANDS = {"clear", "goal", "init"}
+# Codex's own commands by voice (0.3.0, the radio's): typed into its chat box, so only where walkie types there
+CODEX_COMMANDS = ("goal", "compact", "plan", "status")
+CODEX_SAID = re.compile(r"\b(codex|кодекс\w*)\b", re.I)
 # A session's model and thinking, as the radio sets them in one phrase (0.3.0): each only when your own words name it
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODEL_SAID = {"opus": r"\b(opus|опус\w*)\b", "sonnet": r"\b(sonnet|соннет\w*|сонет\w*)\b",
@@ -173,7 +176,7 @@ VOICE_TAGS = ("deadpan", "sarcastic", "chuckles", "warmly", "impressed", "curiou
 
 @dataclass(frozen=True)
 class Action:
-    kind: Literal["send", "show", "stop", "new", "command", "senior", "end"]
+    kind: Literal["send", "show", "stop", "new", "command", "senior", "end", "codex_new", "codex_command"]
     session: str = ""  # the session's id
     name: str = ""  # its name as said
     text: str = ""  # the task, the question, or the command's name
@@ -409,6 +412,8 @@ def tools(names: list[str]) -> list[Tool]:
         Tool("stop_session", "Stop a session's running turn.", obj(session=session)),
         Tool("new_session", "Start a new Claude Code session with this task, verbatim — on the model and the thinking "
                             "the user names, if any.", obj(text=text, model=model, effort=effort)),
+        Tool("new_codex_session", "Start a new Codex session with this task, verbatim — only when the user asks for a "
+                                  "new one in Codex.", obj(text=text)),
         Tool("set_model", "Set a session's model and/or its thinking in one go, as the user names them.",
              obj(session=session, model=model, effort=effort)),
         Tool("slash_command", "Run one of Claude Code's own commands in a session: goal — set its goal, compact, clear "
@@ -416,7 +421,8 @@ def tools(names: list[str]) -> list[Tool]:
                               "review / code-review / security-review / simplify / verify — checks of the code, "
                               "status, btw — a side question that does not stop its work (the question in args), "
                               "rename, context, recap — a recap, usage, fast — fast mode, focus — focus mode, init — "
-                              "describe the project, copy — its last answer to the clipboard, reload-plugins.",
+                              "describe the project, copy — its last answer to the clipboard, reload-plugins. In Codex: "
+                              "goal, compact, plan, status.",
              obj(session=session, command={"type": "string", "enum": list(COMMANDS)},
                  args={"type": "string", "description": "Its arguments, or empty."})),
         Tool("ask_senior", "Hand a question that takes real thought to the senior session.", obj(question=text)),
@@ -601,7 +607,20 @@ class Brain:
             elif name == "slash_command":
                 command = str(args.get("command") or "")
                 given = str(args.get("args") or "").strip()  # a goal, a name, what to keep: a text like any other
-                if not isinstance(target, Session) or target.kind != "claude":
+                if isinstance(target, Session) and target.kind == "codex":  # 0.3.0: typed into Codex's chat box
+                    if command not in CODEX_COMMANDS:
+                        said.append(f"In Codex I can run /{', /'.join(CODEX_COMMANDS)} — not /{command}.")
+                    elif not self._codex_typing:
+                        said.append("I can't type into Codex on this system.")
+                    elif not asks_command(command, words):
+                        said.append(f"Say the command by name if you want it run in {title}.")
+                    elif command in CONFIRMED_COMMANDS or not its or (given and not yours(given, words)):
+                        decision.confirm = Action("codex_command", target.id, title, command, given)
+                        said.append(_ask_command(title, command, given,
+                                                 read_back=bool(given) and not yours(given, words)))
+                    else:
+                        decision.actions.append(Action("codex_command", target.id, title, command, given))
+                elif not isinstance(target, Session) or target.kind != "claude":
                     said.append("Which Claude Code session?")
                 elif command not in COMMANDS or not asks_command(command, words):
                     said.append(f"Say the command by name if you want it run in {title}.")
@@ -621,6 +640,17 @@ class Brain:
                     said.append(f"Start a new session with {_asked(text)}")
                 else:
                     decision.actions.append(Action("new", text=text, model=model, effort=effort))
+            elif name == "new_codex_session":  # 0.3.0, the radio's codex_new
+                text = str(args.get("text") or "").strip()
+                if not asks("new", words):
+                    said.append("Say «start a new Codex session» if you want one.")
+                elif not CODEX_SAID.search(words):
+                    said.append("A new session in Codex or in Claude Code? Say «new Codex session» for Codex.")
+                elif text and not yours(text, words):
+                    decision.confirm = Action("codex_new", text=text)
+                    said.append(f"Start a new Codex session with {_asked(text)}")
+                else:
+                    decision.actions.append(Action("codex_new", text=text))
             elif name == "set_model":
                 model = named_model(str(args.get("model") or ""), words)
                 effort = named_effort(str(args.get("effort") or ""), words)

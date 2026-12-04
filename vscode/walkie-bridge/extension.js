@@ -158,6 +158,10 @@ const RUN = {
     await vscode.commands.executeCommand('chatgpt.openSidebar')
     return done()
   },
+  codex_new: async () => { // a new thread in Codex (0.3.0, the radio's codex_new): Codex's own command
+    await vscode.commands.executeCommand('chatgpt.newChat')
+    return done()
+  },
 }
 
 async function run(command) {

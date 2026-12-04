@@ -32,7 +32,13 @@ def test_anything_off_the_allowlist_is_refused(bridge):
     assert bridge["refusedUnknown"] == {"ok": False, "detail": "unknown command: terminal_run"}
     assert bridge["refusedBadId"] == {"ok": False, "detail": "not a session id"}
     # only what walkie sends: no files opened, no saves, no closing — nothing a forged command could use more
-    assert bridge["allowlist"] == ["claude_last", "claude_new", "claude_open", "codex_open", "codex_sidebar", "show"]
+    assert bridge["allowlist"] == ["claude_last", "claude_new", "claude_open", "codex_new", "codex_open", "codex_sidebar",
+                                   "show"]
+
+
+def test_a_new_codex_session_is_codexs_own_new_chat(bridge):
+    # 0.3.0, the radio's codex_new: Codex's own command, nothing typed by the bridge
+    assert bridge["codexNew"] == [["chatgpt.newChat"]]
 
 
 def test_a_new_session_opens_where_you_are(bridge):

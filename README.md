@@ -78,6 +78,9 @@ edges; issues welcome.
   past two days by name, opens one of your ten newest Codex threads — through a VS Code extension that uses VS Code's
   own API.
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
+- **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
+  thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
+  `/plan` and `/status`. What Codex then does shows in its panel: walkie says it typed the command, not that it ran.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note.

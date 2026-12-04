@@ -110,6 +110,28 @@ def test_a_codex_thread_opens_and_is_followed():
     assert link.bridged == [("codex_open", {"thread": "t9"})] and watchers.selected == ["t9"]
 
 
+def test_a_new_codex_session_gets_its_task_typed_into_it():
+    # 0.3.0, the radio's codex_new: Codex's own «new chat», then the task typed in as a message is
+    link, keyboard = FakeLink(), FakeKeyboard()
+    said = hands(link, keyboard).do(Action("codex_new", text="write the changelog"), [])
+    assert said == "Started a new Codex session with that." and keyboard.typed == ["write the changelog"]
+    assert link.bridged == [("codex_new", {}), ("codex_sidebar", {})]
+
+
+def test_a_new_codex_session_without_a_keyboard_is_opened_and_says_the_task_was_not_typed():
+    link = FakeLink()
+    said = hands(link).do(Action("codex_new", text="write the changelog"), [])
+    assert link.bridged == [("codex_new", {})] and "can't type" in said
+
+
+def test_codex_commands_are_typed_into_its_chat_box():
+    link, keyboard = FakeLink(), FakeKeyboard()
+    h = hands(link, keyboard)
+    assert h.do(Action("codex_command", "x1", "Codex", "compact"), [CODEX]) == "Typed /compact into Codex."
+    assert h.do(Action("codex_command", "x1", "Codex", "goal", "ship the release"), [CODEX]) == "Typed /goal into Codex."
+    assert keyboard.typed == ["/compact", "/goal ship the release"]
+
+
 def test_a_new_session_gets_its_task_once_its_plugin_checks_in():
     link = FakeLink()
     said = hands(link).do(Action("new", text="scaffold the CLI"), [])

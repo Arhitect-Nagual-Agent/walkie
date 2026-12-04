@@ -320,6 +320,32 @@ def test_a_new_session_needs_to_be_asked_for():
         ("new", "write the changelog")]
 
 
+def test_a_new_codex_session_is_asked_for_by_name_and_gets_its_task():
+    # 0.3.0, the radio's codex_new: «start a new Codex session: …» — a new thread in Codex with that task
+    b, _ = brain(calls(("new_codex_session", {"text": "write the changelog"})))
+    decision = b.decide("start a new Codex session to write the changelog", view())
+    assert [(a.kind, a.text) for a in decision.actions] == [("codex_new", "write the changelog")]
+    b, _ = brain(calls(("new_codex_session", {"text": "write the changelog"})))
+    decision = b.decide("start a new session to write the changelog", view())  # Codex not named
+    assert decision.actions == [] and "codex" in decision.say.lower()
+    b, _ = brain(calls(("new_codex_session", {"text": "write the changelog"})))
+    decision = b.decide("write the changelog in codex", view())  # no «new» asked: neither done nor asked about
+    assert decision.actions == [] and decision.confirm is None and "new codex session" in decision.say.lower()
+
+
+def test_codex_runs_its_own_four_commands_by_voice_when_walkie_types_there():
+    # 0.3.0, the radio's Codex commands: /goal, /compact, /plan, /status typed into Codex's chat box
+    b, _ = brain(calls(("slash_command", {"session": "Codex", "command": "compact", "args": ""})), codex_typing=True)
+    decision = b.decide("compact the codex session", view())
+    assert [(a.kind, a.text) for a in decision.actions] == [("codex_command", "compact")]
+    b, _ = brain(calls(("slash_command", {"session": "Codex", "command": "review", "args": ""})), codex_typing=True)
+    decision = b.decide("run a review in codex", view())  # not one of Codex's four
+    assert decision.actions == [] and "codex" in decision.say.lower()
+    b, _ = brain(calls(("slash_command", {"session": "Codex", "command": "compact", "args": ""})))
+    decision = b.decide("compact the codex session", view())  # no keyboard here
+    assert decision.actions == [] and "type" in decision.say.lower()
+
+
 def test_the_senior_is_asked_by_name_or_with_a_question_first():
     b, _ = brain(calls(("ask_senior", {"question": "compare the sessions"})))
     decision = b.decide("compare what the two sessions did", view())

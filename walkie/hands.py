@@ -4,7 +4,8 @@
   plugin puts a task in as your own prompt and answers whether it started. Nothing is typed.
 * VS Code: tabs are shown, closed sessions and Codex threads are opened through the bridge (``link.bridge``).
 * Codex: its chat box takes no text from outside, so the bridge opens Codex's side bar and the keyboard types
-  (Windows; ``keyboard.py``).
+  (Windows; ``keyboard.py``) — your words, a new thread's task (the bridge's ``codex_new`` first) and Codex's own
+  commands /goal, /compact, /plan, /status (0.3.0).
 
 Every outcome is said as it is: «Sent», or why not. Nothing is claimed that did not happen.
 """
@@ -66,6 +67,10 @@ class Hands:
                         if detail == "queued" else f"Ran /{action.text} in {called_name(action.name)}.")
             if action.kind == "new":
                 return self.new(action.text, sessions, model=action.model, effort=action.effort)
+            if action.kind == "codex_new":
+                return self.codex_new(action.text)
+            if action.kind == "codex_command":
+                return self.codex_command(action.text, action.args)
         except Exception:  # noqa: BLE001 - one broken action must not take the radio down; it is said
             log.exception("the action %s failed", action.kind)
             return f"That didn't work: {action.kind} {action.name} failed."
@@ -127,6 +132,25 @@ class Hands:
                         else "Started a new session with that.") if sent else _why("the new session", detail)
             self._sleep(0.5)
         return "I opened a new tab, but its plugin didn't check in, so the task wasn't sent."
+
+    def codex_new(self, text: str) -> str:
+        """A new thread in Codex — its own «new chat», through the bridge — and its task typed in as a message is
+        (0.3.0, the radio's codex_new)."""
+        done, detail, _ = self._link.bridge("codex_new")
+        if not done:
+            return _bridge_why(detail)
+        if not text:
+            return "Opened a new Codex session."
+        if self._keyboard is None:
+            return "Opened a new Codex session, but I can't type the task into it on this system."
+        said = self._to_codex(text)
+        return "Started a new Codex session with that." if said == "Sent to Codex." else said
+
+    def codex_command(self, command: str, args: str = "") -> str:
+        """One of Codex's own commands — /goal, /compact, /plan, /status — typed into its chat box (0.3.0, the radio's
+        way). What it did shows in Codex's panel: walkie says it typed it, not that it was done."""
+        said = self._to_codex(f"/{command} {args}".strip())
+        return f"Typed /{command} into Codex." if said == "Sent to Codex." else said
 
     def _to_codex(self, text: str) -> str:
         if self._keyboard is None:

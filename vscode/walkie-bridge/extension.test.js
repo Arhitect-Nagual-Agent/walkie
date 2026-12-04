@@ -38,7 +38,10 @@ async function main() {
   ran.length = 0
   await _forTests.run({ id: 'z', kind: 'claude_new', args: {} })
   const claudeNew = ran.map((args) => args.map((a) => (a === undefined ? null : a)))
-  console.log(JSON.stringify({ body, signed, refusedUnknown, refusedBadId, claudeTab, fileTab, claudeNew,
+  ran.length = 0
+  await _forTests.run({ id: 'n', kind: 'codex_new', args: {} })
+  const codexNew = ran.map((args) => args.map((a) => (a === undefined ? null : a)))
+  console.log(JSON.stringify({ body, signed, refusedUnknown, refusedBadId, claudeTab, fileTab, claudeNew, codexNew,
     allowlist: Object.keys(_forTests.RUN).sort() }))
 }
 
