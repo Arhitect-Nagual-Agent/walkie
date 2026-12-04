@@ -933,3 +933,69 @@ def test_try_again_repeats_a_dictated_text_that_was_refused():
     mic.reply(after_saying(parts, typing), silence(), voice(), voice())
     radio.step()
     assert [a.text for a in parts["hands"].done] == ["bump the base image"] * 2
+
+
+# --- 0.3.0, batch 3b — «read it word for word»: a session's last message as it is, in pieces; «next» for more ---
+
+LONG = " ".join(f"Step {n} of the deploy is done and checked against the staging logs." for n in range(1, 31))
+
+
+def test_read_word_for_word_reads_the_last_message_as_it_is_in_pieces():
+    docs = Session(id="d1", title="Docs", last_text=LONG, last_ts=1.0)
+    web = Session(id="w1", title="Web", last_text="Nothing here.", last_ts=1.0)
+    radio, parts = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    first, end = radio._local("прочитай дословно docs")
+    assert first.startswith("Step 1 of the deploy") and first.endswith("Say next for more.") and not end
+    assert 700 < len(first) <= 950
+    second, _ = radio._local("дальше")
+    assert second.startswith("Step ") and second != first
+    rest = [radio._local("next")[0] for _ in range(3)]  # the third piece, the end, then an ordinary «go on»
+    assert rest[1:] == ["That's the end of it.", "There's nothing left of it."] and parts["brain"].heard == []
+    assert not rest[0].endswith("Say next for more.")  # the last piece asks for nothing more
+    assert "".join(p.replace(" Say next for more.", " ") for p in [first, second, *rest[:-2]]).count("Step") == 30
+
+
+def test_word_for_word_says_a_path_by_its_file_name_and_asks_which_session():
+    docs = Session(id="d1", title="Docs", last_text=r"Changed `C:\walkie-demo\api\app.py` and /work/docs/api.md.")
+    web = Session(id="w1", title="Web", last_text="Done.")
+    radio, _ = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    assert radio._local("read it word for word docs") == ("Changed app.py and api.md.", False)
+    assert radio._local("read it word for word")[0].startswith("Which session?")  # two, none named
+
+
+def test_word_for_word_is_said_whole_not_cut_at_the_answers_limit():
+    docs = Session(id="d1", title="Docs", last_text=LONG)
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["прочитай дословно docs"], sessions=[docs])
+    radio.poll()
+    radio.step()
+    assert len(parts["voice"].said[0]) > 700  # an answer is cut near 400 characters; a piece read out is not
+
+
+def test_a_sentence_longer_than_a_piece_is_cut_at_a_space():
+    from walkie.radio import pieces
+    words = " ".join(["word"] * 500)  # 2499 characters, not one sentence's end
+    cut = pieces(words)
+    assert len(cut) == 3 and all(len(p) <= 900 for p in cut) and " ".join(cut) == words
+
+
+def test_word_for_word_with_no_name_reads_the_only_one_or_the_one_just_acted_on():
+    docs = Session(id="d1", title="Docs", last_text="Docs are pushed.")
+    radio, _ = make(FakeMic(), [], sessions=[docs])
+    radio.poll()
+    assert radio._local("read it word for word") == ("Docs are pushed.", False)  # the only one that said anything
+    web = Session(id="w1", title="Web", last_text="The button is blue now.")
+    radio, _ = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    radio._sent(Action("send", "w1", "Web", "make it blue"), "Sent to Web.")
+    assert radio._local("прочитай дословно") == ("The button is blue now.", False)  # the one just acted on
+
+
+def test_word_for_word_with_a_name_two_sessions_share_asks_which():
+    first = Session(id="a1", title="API docs", last_text="Docs written.")
+    second = Session(id="a2", title="API tests", last_text="Tests pass.")
+    radio, _ = make(FakeMic(), [], sessions=[first, second])
+    radio.poll()
+    assert radio._local("read it word for word api")[0].startswith("Which session?")  # never the first of two

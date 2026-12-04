@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from walkie.audio import BYTES_PER_S, rms
-from walkie.brain import Action, Decision, View, digest, for_speech, names_of
+from walkie.brain import SPOKEN_CHARS, Action, Decision, View, digest, for_speech, names_of
 from walkie.hands import called_name
 from walkie.sessions import ASKING, Event, Session, permission_words
 
@@ -80,6 +80,10 @@ QUIET_S = 3600.0  # «be quiet»: walkie's own news is held this long (the brain
 UNDO_S = 60.0  # «stop / not that» this soon after a send stops the turn that text started
 SENT = ("Sent to", "Queued for")  # the hands' words for a text that went in
 RETRY_S = 120.0
+PIECE_CHARS = 900  # «read it word for word» says this much at a time, at a sentence's end; «next» for more
+MORE = " Say next for more."
+# a path is said by its file name (the radio's): «C:\walkie-demo\api\app.py» is «app.py»
+PATHLIKE = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[\w.-]+[\\/])+([\w.-]+)")
 # the refusals that pass (the radio's: you were typing, VS Code was not in front, a tab did not come up, nobody took
 # it) — never «took it and said nothing»: that one may have gone through, and must not go twice
 TRANSIENT = re.compile(r"you're typing|I don't see a VS Code window|couldn't bring VS Code to the front|"
@@ -92,7 +96,10 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
              r"(?:ты )?(?:меня )?слышишь(?: меня)?|ты на связи",
     "repeat": r"repeat(?: that| it| please)?|say (?:that |it )?again|what did you (?:just )?say|come again|"
               r"повтори(?: еще раз| пожалуйста)?|что ты сказал|не расслышал",
-    "go_on": r"go on|continue|keep going|carry on|продолжай|дальше|дочитай|договори",
+    "go_on": r"go on|continue|keep going|carry on|next|продолжай|дальше|дочитай|договори",
+    # a session's last message as it is, in pieces (the session by name, or the one just talked about, or the only one)
+    "verbatim": r"(?:read (?:me )?(?:it |that )?(?:out )?(?:word for word|verbatim|in full|whole)|прочитай (?:мне )?"
+                r"(?:дословно|целиком|слово в слово)|читай (?:дословно|целиком))(?: (?P<name>.+))?",
     # within RETRY_S of a refusal for a passing reason (TRANSIENT): what was refused, again. «ещё раз» alone is AGAIN
     "retry": r"try again|try it again|retry|попробуй (?:еще раз|снова|опять)|еще раз попробуй|повтори попытку",
     # right after a send only (UNDO_S): it stops the turn that text started; at any other time it goes to the model
@@ -135,6 +142,8 @@ class Radio:
         self._quiet_until = 0.0  # «be quiet»
         self._sent_to: tuple[str, str, float] | None = None  # the session a text just went into: its id, name, when
         self._refused: tuple[Action, str, float] | None = None  # refused for a passing reason: «try again» repeats it
+        self._verbatim: list[str] | None = None  # what is left of «read it word for word»; None — none is being read
+        self._topic = ""  # the session last acted on or told about: «read it word for word» with no name reads it
 
     # --- the loops ---
 
@@ -243,7 +252,7 @@ class Radio:
         if local is not None:  # «are you there?», «repeat», «go on», «be quiet», «thanks» — no model asked
             said, end = local
             self.brain.remember(now, words, said)
-            self.say(said)
+            self.say(said, whole=True)  # short — or a piece read word for word, said as it is
             return end, False
         decision = self.think(words, called)
         said, end = self.act(decision, words)  # a tab it read is shown before its words
@@ -280,7 +289,17 @@ class Radio:
         """One of the radio's short phrases, whole (0.3.0, batch 3): (what to say, the conversation ends); None for
         anything else — that goes to the model."""
         phrase = " ".join(re.sub(r"[^\w\s']", " ", words.lower().replace("’", "'").replace("ё", "е")).split())
-        kind = next((k for k, pattern in LOCAL.items() if pattern.fullmatch(phrase)), None)  # the phrase whole
+        kind, match = next(((k, m) for k, pattern in LOCAL.items() if (m := pattern.fullmatch(phrase))), (None, None))
+        if kind == "verbatim":
+            session = self._session_named(match.group("name") or "")
+            if session is None:
+                return "Which session? Say «read it word for word» and its name.", False
+            if not session.last_text:
+                return f"{session.title or 'That session'} has said nothing yet.", False
+            self._verbatim = pieces(PATHLIKE.sub(r"\1", for_speech(session.last_text, None, tags=False)))
+            return self._piece(), False
+        if kind == "go_on" and self._verbatim is not None:
+            return self._piece(), False
         if kind == "quiet":
             self._quiet_until = self.clock() + QUIET_S
             return "Okay, I'll keep quiet for an hour.", True
@@ -312,13 +331,38 @@ class Radio:
             return "Over.", True
         return None
 
+    def _piece(self) -> str:
+        """The next piece of «read it word for word», with «Say next for more» while any is left."""
+        if not self._verbatim:  # read to its end: the next «go on» is an ordinary one
+            self._verbatim = None
+            return "That's the end of it."
+        piece = self._verbatim.pop(0)
+        return piece + (MORE if self._verbatim else "")
+
+    def _session_named(self, name: str) -> Session | None:
+        """The session «read it word for word» means: the one named; else the one just talked about; else the only one
+        that said anything."""
+        if name:
+            said = {w[:5] for w in re.findall(r"\w{3,}", name)}
+            hits = [s for s in self.sessions if said & {w[:5] for w in re.findall(
+                r"\w{3,}", f"{s.title} {Path(s.cwd).name if s.cwd else ''}".lower())}]
+            return hits[0] if len(hits) == 1 else None
+        topic = next((s for s in self.sessions if s.id == self._topic), None)
+        if topic is not None:
+            return topic
+        spoke = [s for s in self.sessions if s.last_text]
+        return spoke[0] if len(spoke) == 1 else None
+
     def _refusal(self, action: Action, words: str, said: str) -> None:
         """An action refused for a passing reason: «try again» within RETRY_S repeats it (0.3.0)."""
         if TRANSIENT.search(said):
             self._refused = (action, words, self.clock())
 
     def _sent(self, action: Action, said: str) -> None:
-        """A text went into a session: «stop / not that» next stops the turn it started (0.3.0)."""
+        """A text went into a session: «stop / not that» next stops the turn it started (0.3.0). Any action on a session
+        makes it the one talked about."""
+        if action.session:
+            self._topic = action.session
         if action.kind == "send" and said.startswith(SENT):
             self._sent_to = (action.session, action.name, self.clock())
 
@@ -453,9 +497,10 @@ class Radio:
 
     # --- voice ---
 
-    def say(self, text: str, interruptible: bool = True) -> bool:
-        """Says ``text``; False when you talked over it (it stopped at once)."""
-        text = for_speech(text, tags=self.voice.tags)
+    def say(self, text: str, interruptible: bool = True, whole: bool = False) -> bool:
+        """Says ``text``; False when you talked over it (it stopped at once). ``whole`` — not cut near SPOKEN_CHARS, as
+        an answer is: a piece of «read it word for word» is said as it is."""
+        text = for_speech(text, None if whole else SPOKEN_CHARS, tags=self.voice.tags)
         if not text:
             return True
         if text not in (self.ack, self.filler):  # what «repeat» says again (0.3.0)
@@ -605,6 +650,27 @@ def _after(text: str, count: int | None) -> str:
     if 0 < at < len(text) and not text[at - 1].isspace() and not text[at].isspace():
         at = text.rfind(" ", 0, at) + 1
     return text[at:].strip()
+
+
+def pieces(text: str, size: int = PIECE_CHARS) -> list[str]:
+    """``text`` in pieces of about ``size`` characters, each ending at a sentence's end; a sentence longer than that
+    is cut at a space."""
+    out, piece = [], ""
+    for sentence in re.split(r"(?<=[.!?])\s+", " ".join(text.split())):
+        while len(sentence) > size:
+            cut = sentence.rfind(" ", 0, size)
+            cut = cut if cut > 0 else size
+            if piece:
+                out.append(piece)
+                piece = ""
+            out.append(sentence[:cut].strip())
+            sentence = sentence[cut:].strip()
+        if piece and len(piece) + 1 + len(sentence) > size:
+            out.append(piece)
+            piece = sentence
+        else:
+            piece = f"{piece} {sentence}".strip()
+    return out + ([piece] if piece else [])
 
 
 def without_name(words: str, name: str) -> str:
