@@ -49,3 +49,17 @@ def test_no_answer_is_none(tmp_path):
                 Ran(error=OSError("no such file"))):
         assert Reader(tmp_path, exe=lambda: "claude", runner=ran).ask(tmp_path / "f.txt", "?") is None
     assert Reader(tmp_path, exe=lambda: None, runner=Ran()).ask(tmp_path / "f.txt", "?") is None  # no Claude Code
+
+
+# --- 0.3.0, batch 4: the web — a Claude Code of its own with WebSearch alone (the radio's web_search) ---
+
+def test_the_web_is_searched_by_haiku_with_websearch_alone(tmp_path):
+    from walkie.reader import WebSearch
+    ran = Ran(answered("Rain in Da Nang today, 24 degrees.\n\nSources:\n- https://weather.example/dn"))
+    said = WebSearch(tmp_path / "web", exe=lambda: "claude", runner=ran).ask("the weather in Da Nang")
+    assert said == "Rain in Da Nang today, 24 degrees."  # its list of links is not said
+    command = ran.command
+    assert "the weather in Da Nang" in command[2] and command[command.index("--model") + 1] == "haiku"
+    assert command[command.index("--tools") + 1] == "WebSearch" and command[command.index("--allowedTools") + 1] == "WebSearch"
+    assert "--add-dir" not in command and "--no-session-persistence" in command  # no folder of yours, nothing kept
+    assert WebSearch(tmp_path, exe=lambda: "claude", runner=Ran(answered("x", is_error=True))).ask("q") is None

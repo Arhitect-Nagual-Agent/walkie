@@ -206,3 +206,19 @@ def test_a_file_that_is_not_text_two_alike_none_or_access_off_is_not_read(tmp_pa
     lookup.close_files()
     assert lookup.read_file("report.md", "?", [api]) == "File access is off — only the keyboard turns it on: walkie files on."
     assert reader.asked == []  # nothing was read for any of them
+
+
+def test_the_webs_answer_comes_back_as_data(tmp_path):
+    class Searcher:
+        def __init__(self, answer):
+            self.answer, self.asked = answer, []
+
+        def ask(self, query):
+            self.asked.append(query)
+            return self.answer
+
+    searcher = Searcher("Rain, 24 degrees.")
+    lookup = Lookup(FakeLink(), tmp_path, tmp_path, searcher=searcher)
+    assert lookup.web("weather in Da Nang") == "From the web: Rain, 24 degrees." and searcher.asked == ["weather in Da Nang"]
+    assert Lookup(FakeLink(), tmp_path, tmp_path, searcher=Searcher(None)).web("q") == "The web search gave no answer just now."
+    assert Lookup(FakeLink(), tmp_path, tmp_path).web("q") == "The web can't be searched here."

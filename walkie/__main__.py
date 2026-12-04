@@ -90,7 +90,7 @@ def build(config: Config):
     from walkie.link import Link
     from walkie.lookup import Lookup
     from walkie.radio import Radio
-    from walkie.reader import Reader
+    from walkie.reader import Reader, WebSearch
     from walkie.senior import Senior
     from walkie.stt import make_listener
     from walkie.tts import make_voice
@@ -107,7 +107,8 @@ def build(config: Config):
                        clean=lambda text: for_speech(text, None, tags=voice.tags))
     # what it reads besides the sessions (0.3.0): VS Code's Problems and git through the bridge, the senior's notes,
     # your files — the radio closes that by voice («close file access»), `walkie files on` opens it
-    lookup = Lookup(link, config.home / "notes", config.home, Reader(config.home / "reader", config.claude_exe))
+    lookup = Lookup(link, config.home / "notes", config.home, Reader(config.home / "reader", config.claude_exe),
+                    WebSearch(config.home / "web", config.claude_exe))
     brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None, lookup=lookup)
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None

@@ -31,12 +31,19 @@ FILES_TOLD, LISTED = 15, 30
 
 
 class Lookup:
-    def __init__(self, link, notes: Path, home: Path, reader=None) -> None:
+    def __init__(self, link, notes: Path, home: Path, reader=None, searcher=None) -> None:
         """``link`` — walkie's link (its ``bridge``); ``notes`` — the folder the senior writes its notes in; ``home``
         — walkie's own folder, where «close file access» leaves its flag (0.3.0, the radio's files_off); ``reader`` —
-        what reads what is inside a file (walkie.reader)."""
-        self._link, self._notes, self._reader = link, Path(notes), reader
+        what reads what is inside a file, ``searcher`` — what searches the web (walkie.reader)."""
+        self._link, self._notes, self._reader, self._searcher = link, Path(notes), reader, searcher
         self._flag = Path(home) / FILES_OFF
+
+    def web(self, query: str) -> str:
+        """The web's short answer to ``query`` (0.3.0, the radio's web_search), from walkie.reader's own search."""
+        if self._searcher is None:
+            return "The web can't be searched here."
+        answer = self._searcher.ask(query)
+        return f"From the web: {answer}" if answer else "The web search gave no answer just now."
 
     def files_open(self) -> bool:
         """Whether walkie may look into your files: «close file access» by voice shuts it; only the keyboard
