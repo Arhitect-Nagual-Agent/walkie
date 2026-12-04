@@ -1,5 +1,8 @@
 """What walkie reads when you ask (0.3.0, the radio's): VS Code's Problems and git through the bridge, the senior's last
 note — each as data for the brain — and a file of a session's project found by the name you said."""
+import os
+from pathlib import Path
+
 from walkie.link import OFF_BRIDGE
 from walkie.lookup import Lookup
 
@@ -122,3 +125,49 @@ def test_the_disks_of_this_system_are_found(tmp_path):
     assert disk_roots("linux")[0] == "/"
     roots = disk_roots()
     assert roots and all(isinstance(r, str) for r in roots)  # this very system's
+
+
+# --- 0.3.0, batch 4: «find the invoice files», «what's in Downloads?» — names, sizes, dates; never what is inside ---
+
+def home_with_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "you"))
+    downloads, api = tmp_path / "you" / "Downloads", tmp_path / "work" / "api"
+    for folder in (downloads / "old", api / "node_modules" / "x", api / ".git"):
+        folder.mkdir(parents=True)
+    for file, size, at in (("Invoice March.pdf", 2_400_000, 1_700_000_000), ("invoice-april.pdf", 1_000, 1_800_000_000),
+                           ("photo.jpg", 50_000, 1_750_000_000)):
+        (downloads / file).write_bytes(b"0" * size)
+        os.utime(downloads / file, (at, at))
+    (api / "node_modules" / "x" / "invoice.js").write_text("", encoding="utf-8")
+    (api / "invoice_model.py").write_text("", encoding="utf-8")
+    os.utime(api / "invoice_model.py", (1_900_000_000, 1_900_000_000))  # the newest of them
+    return downloads, api
+
+
+def test_files_are_found_by_words_of_their_names_the_newest_first(tmp_path, monkeypatch):
+    downloads, api = home_with_files(tmp_path, monkeypatch)
+    text = Lookup(FakeLink(), tmp_path / "notes", tmp_path).find_files("invoice", [api])
+    names = [line.split(" — ")[0] for line in text.splitlines()[1:]]
+    assert names == ["- invoice_model.py", "- invoice-april.pdf", "- Invoice March.pdf"]  # not the one in node_modules
+    assert "2.3 MB" in text and str(downloads) in text
+    assert Lookup(FakeLink(), tmp_path / "notes", tmp_path).find_files("march invoice", [api]).count("\n- ") == 1
+
+
+def test_a_folder_is_listed_by_its_name_and_only_where_walkie_may_look(tmp_path, monkeypatch):
+    downloads, api = home_with_files(tmp_path, monkeypatch)
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path)
+    for name in ("Downloads", "загрузки"):
+        text = lookup.list_folder(name, [api])
+        assert text.splitlines()[0] == f"In {downloads}: 1 folder, 3 files."
+        assert "- old/" in text and "- Invoice March.pdf — 2.3 MB" in text
+    assert lookup.list_folder("api", [api]).splitlines()[0] == f"In {api}: 1 folder, 1 file."  # hidden ones left out
+    assert lookup.list_folder("Windows", [api]).startswith("I can look only in")
+    assert lookup.list_folder("downloads/../..", [api]).startswith("I can look only in")  # never out of the places
+
+
+def test_with_file_access_off_nothing_is_found_or_listed(tmp_path, monkeypatch):
+    _, api = home_with_files(tmp_path, monkeypatch)
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path)
+    lookup.close_files()
+    assert lookup.find_files("invoice", [api]) == lookup.list_folder("Downloads", [api]) == \
+        "File access is off — only the keyboard turns it on: walkie files on."

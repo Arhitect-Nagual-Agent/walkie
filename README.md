@@ -80,7 +80,8 @@ edges; issues welcome.
   it, a file only from your sessions' folders, found by walkie by the name you said.
 - **Tells you what VS Code knows.** "Any errors?" — what's in Problems, the worst files first; "what's not
   committed?" — each repository's branch, changes, ahead and behind; "how much room is left?" — each disk's free
-  space (sizes only: nothing in a file is read).
+  space (sizes only: nothing in a file is read); "find my invoice files", "what's in Downloads?" — names, sizes and
+  dates from your sessions' folders, Downloads, Desktop and Documents, never what is inside a file.
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
 - **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
   thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
@@ -328,8 +329,9 @@ What leaves your machine:
   conversation; the digest — each session's name, folder name and state, what it was asked and said last, its latest
   steps and what it asks permission for (a command or a path), the names of closed sessions and Codex threads, tab
   names; and what walkie reads on your request — a session's last messages, and when you ask for them VS Code's Problems
-  (file paths and the first message of each), git's state (repository paths, branch, counts) or the senior's last
-  note. It runs as your own Claude Code session would — your account, your
+  (file paths and the first message of each), git's state (repository paths, branch, counts), the senior's last
+  note, your disks' sizes, or the names, sizes and dates of files and folders you ask about (in your sessions'
+  folders, Downloads, Desktop and Documents — never what is inside them; «close file access» stops that). It runs as your own Claude Code session would — your account, your
   plan — but with no tools, none of your MCP servers, settings, hooks or plugins, without your CLAUDE.md and memory
   (where your Claude Code has `--safe-mode`), and it isn't saved as a session.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your

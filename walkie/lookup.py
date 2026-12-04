@@ -6,10 +6,12 @@ from __future__ import annotations
 import contextlib
 import getpass
 import os
+import re
 import shutil
 import string
 import sys
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 
 from walkie.link import OFF_BRIDGE
@@ -21,6 +23,11 @@ FIND_LOOKED = 20_000  # files looked at in all: a huge tree is not walked to its
 SKIPPED = frozenset({"node_modules", "venv", "env", "__pycache__", "dist", "build", "target", "out", "coverage"})
 NO_BRIDGE = "the VS Code bridge isn't connected"
 FILES_OFF = "files.off"  # in walkie's folder: file access closed by voice
+FILES_CLOSED = "File access is off — only the keyboard turns it on: walkie files on."
+HOME_FOLDERS = ("Downloads", "Desktop", "Documents")  # yours, besides the sessions' folders
+SAID_FOLDERS = {"downloads": "Downloads", "загрузки": "Downloads", "desktop": "Desktop", "рабочий стол": "Desktop",
+                "documents": "Documents", "документы": "Documents"}
+FILES_TOLD, LISTED = 15, 30
 
 
 class Lookup:
@@ -103,7 +110,76 @@ class Lookup:
         wanted = name.strip().replace("\\", "/").strip("/").lower()
         if not wanted or not self.files_open():  # «../x» finds nothing as it is: the walk never leaves a folder
             return []
-        bare, found, looked = "/" not in wanted, [], 0
+        bare, found = "/" not in wanted, []
+        for folder, path in self._files(folders):
+            if bare:
+                hit = path.name.lower() == wanted or path.stem.lower() == wanted
+            else:  # «docs/api.md», or from the project's own folder: «api/README.md»
+                rooted = f"{folder.name}/{path.relative_to(folder).as_posix()}".lower()
+                hit = rooted == wanted or rooted.endswith("/" + wanted)
+            if hit and path not in found:
+                found.append(path)
+        return found
+
+    def find_files(self, words: str, folders: Iterable[Path]) -> str:
+        """The files whose names hold all of ``words`` (0.3.0, the radio's find_files) in the sessions' folders and
+        your Downloads, Desktop and Documents — the newest first: name, size, when changed, where. Never what is in
+        them."""
+        if not self.files_open():
+            return FILES_CLOSED
+        wanted = re.findall(r"\w+", words.lower())
+        if not wanted:
+            return "Which file? Say words of its name."
+        found = []
+        for _, path in self._files(self.places(folders)):
+            if all(word in path.name.lower() for word in wanted):
+                with contextlib.suppress(OSError):
+                    found.append((path.stat().st_mtime, path))
+        if not found:
+            return f"No file with «{words}» in its name in your sessions' folders, Downloads, Desktop or Documents."
+        found.sort(reverse=True)
+        lines = [f"Files with «{words}» in their names, the newest first:"]
+        for when, path in found[:FILES_TOLD]:
+            lines.append(f"- {path.name} — {_size(path.stat().st_size)}, changed "
+                         f"{datetime.fromtimestamp(when):%d.%m.%Y %H:%M} — in {path.parent}")
+        if len(found) > FILES_TOLD:
+            lines.append(f"…and {len(found) - FILES_TOLD} more.")
+        return "\n".join(lines)
+
+    def list_folder(self, name: str, folders: Iterable[Path]) -> str:
+        """What is in a folder walkie may look in (0.3.0, the radio's list_folder): a session's folder by its name, or
+        Downloads, Desktop, Documents — and a folder inside one of them («downloads/old»). Names and sizes only."""
+        if not self.files_open():
+            return FILES_CLOSED
+        place = self._place(name, folders)
+        if place is None:
+            return "I can look only in your sessions' folders, Downloads, Desktop and Documents."
+        entries = [p for p in place.iterdir() if not p.name.startswith(".")]
+        dirs = sorted((p for p in entries if p.is_dir()), key=lambda p: p.name.lower())
+        files = sorted((p for p in entries if p.is_file()), key=lambda p: p.name.lower())
+        lines = [f"In {place}: {_count(len(dirs), 'folder')}, {_count(len(files), 'file')}."]
+        lines += [f"- {d.name}/" for d in dirs[:LISTED]]
+        lines += [f"- {f.name} — {_size(f.stat().st_size)}" for f in files[:LISTED]]
+        return "\n".join(lines)
+
+    def places(self, folders: Iterable[Path]) -> list[Path]:
+        """Where walkie may look into your files: the live sessions' folders, your Downloads, Desktop and Documents."""
+        home = Path.home()
+        return list(dict.fromkeys([*(Path(f) for f in folders), *(home / name for name in HOME_FOLDERS)]))
+
+    def _place(self, name: str, folders: Iterable[Path]) -> Path | None:
+        parts = [part.strip() for part in name.replace("\\", "/").split("/") if part.strip()]
+        if not parts or any(part == ".." or part.startswith(".") for part in parts):
+            return None
+        first = SAID_FOLDERS.get(parts[0].lower(), parts[0]).lower()
+        base = next((place for place in self.places(folders) if place.name.lower() == first), None)
+        place = base.joinpath(*parts[1:]) if base is not None else None
+        return place if place is not None and place.is_dir() else None
+
+    def _files(self, folders: Iterable[Path]):
+        """Every file walkie may look at under ``folders`` — (the folder, the file): down to FIND_DEPTH, not in hidden
+        folders, dependencies or builds, FIND_LOOKED at most."""
+        looked = 0
         for folder in dict.fromkeys(Path(f) for f in folders):
             if not folder.is_dir():
                 continue
@@ -113,16 +189,8 @@ class Lookup:
                 for file in files:
                     looked += 1
                     if looked > FIND_LOOKED:
-                        return found
-                    path = Path(root) / file
-                    if bare:
-                        hit = file.lower() == wanted or Path(file).stem.lower() == wanted
-                    else:  # «docs/api.md», or from the project's own folder: «api/README.md»
-                        rooted = f"{folder.name}/{path.relative_to(folder).as_posix()}".lower()
-                        hit = rooted == wanted or rooted.endswith("/" + wanted)
-                    if hit and path not in found:
-                        found.append(path)
-        return found
+                        return
+                    yield folder, Path(root) / file
 
 
 def disk_roots(platform: str = sys.platform, mask: int | None = None) -> list[str]:
@@ -140,6 +208,13 @@ def disk_roots(platform: str = sys.platform, mask: int | None = None) -> list[st
         with contextlib.suppress(OSError):
             found += sorted(str(p) for p in base.iterdir() if p.is_dir() and not p.is_symlink())
     return found
+
+
+def _size(n: int) -> str:
+    for unit, size in (("GB", 2**30), ("MB", 2**20), ("KB", 2**10)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}"
+    return f"{n} bytes"
 
 
 def _count(n: int, word: str) -> str:
