@@ -870,3 +870,66 @@ def test_stop_right_after_a_dictated_text_stops_that_session():
     mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
     radio.step()
     assert [(a.kind, a.session) for a in parts["hands"].done] == [("send", "d1"), ("stop", "d1")]
+
+
+# --- 0.3.0, batch 3b — «try again» within two minutes of a refusal for a passing reason repeats what was refused ---
+
+class FlakyHands(FakeHands):
+    """Hands that refuse the first action with ``first`` and do the rest."""
+
+    def __init__(self, first):
+        super().__init__()
+        self.first = first
+
+    def do(self, action, sessions):
+        self.done.append(action)
+        said, self.first = (self.first, None) if self.first else (f"Sent to {action.name}.", None)
+        return said
+
+
+def test_try_again_repeats_an_action_refused_for_a_passing_reason():
+    typing = "Codex: you're typing — I didn't take the keyboard."
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["tell codex to bump the image", "попробуй ещё раз"],
+                        Decision(actions=[Action("send", "x1", "Codex", "bump the image")]), hands=FlakyHands(typing))
+    mic.reply(after_saying(parts, typing), silence(), voice(), voice())
+    radio.step()
+    assert [(a.kind, a.text) for a in parts["hands"].done] == [("send", "bump the image")] * 2
+    assert parts["voice"].said[-1] == "Sent to Codex." and len(parts["brain"].heard) == 1
+
+
+def test_try_again_is_no_retry_of_what_failed_for_good_or_long_ago():
+    now = [1_800_000_000.0]
+    radio, parts = make(FakeMic(), [], clock=lambda: now[0])
+    assert radio._local("try again") is None  # nothing refused
+    send = Action("send", "d1", "Docs", "push")
+    radio._refusal(send, "tell docs to push", "Docs isn't on the link — is the walkie-link plugin installed?")
+    assert radio._local("try again") is None  # not a passing reason
+    radio._refusal(send, "tell docs to push", "VS Code: VS Code took it and said nothing.")
+    assert radio._local("try again") is None  # it may have gone through: never twice
+    radio._refusal(send, "tell docs to push", "VS Code: VS Code did not answer.")
+    now[0] += 121
+    assert radio._local("try again") is None and parts["hands"].done == []  # two minutes on: too late
+
+
+def test_try_again_once_per_refusal_and_again_after_a_new_one():
+    silent = "VS Code: VS Code did not answer."
+    hands = FlakyHands(silent)
+    radio, parts = make(FakeMic(), [], hands=hands)
+    send = Action("send", "d1", "Docs", "push")
+    radio._refusal(send, "tell docs to push", silent)
+    assert radio._local("try again") == (silent, False)  # refused again for a passing reason…
+    assert radio._local("try again") == ("Sent to Docs.", False)  # …so it may be tried once more
+    assert radio._local("try again") is None and len(hands.done) == 2  # done: a third «try again» sends nothing
+
+
+def test_try_again_repeats_a_dictated_text_that_was_refused():
+    typing = "Codex: you're typing — I didn't take the keyboard."
+    waiting = Action("send", "x1", "Codex")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["send something to codex", "bump the base image", "try again"],
+                        Decision(say="What should I tell Codex?", dictate=waiting), hands=FlakyHands(typing))
+    mic.reply(after_saying(parts, "What should I tell Codex?"), silence(), voice(), voice())
+    mic.reply(after_saying(parts, typing), silence(), voice(), voice())
+    radio.step()
+    assert [a.text for a in parts["hands"].done] == ["bump the base image"] * 2

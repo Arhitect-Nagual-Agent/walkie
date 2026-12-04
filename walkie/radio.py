@@ -79,6 +79,11 @@ SPOKEN_PATH = re.compile(r"\s*\(\s*`[^`]*[\\/][^`]*`\s*\)|\s*`[^`]*[\\/][^`]*`")
 QUIET_S = 3600.0  # «be quiet»: walkie's own news is held this long (the brain still gets it)
 UNDO_S = 60.0  # «stop / not that» this soon after a send stops the turn that text started
 SENT = ("Sent to", "Queued for")  # the hands' words for a text that went in
+RETRY_S = 120.0
+# the refusals that pass (the radio's: you were typing, VS Code was not in front, a tab did not come up, nobody took
+# it) — never «took it and said nothing»: that one may have gone through, and must not go twice
+TRANSIENT = re.compile(r"you're typing|I don't see a VS Code window|couldn't bring VS Code to the front|"
+                       r"VS Code left the front|VS Code did not answer|did not come up|the session did not answer")
 LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "quiet": r"(?:be |keep |stay )?quiet(?: please)?|shush|hush|shut up|mute yourself|тихо|помолчи|замолчи|молчи|"
              r"не мешай",
@@ -88,6 +93,8 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "repeat": r"repeat(?: that| it| please)?|say (?:that |it )?again|what did you (?:just )?say|come again|"
               r"повтори(?: еще раз| пожалуйста)?|что ты сказал|не расслышал",
     "go_on": r"go on|continue|keep going|carry on|продолжай|дальше|дочитай|договори",
+    # within RETRY_S of a refusal for a passing reason (TRANSIENT): what was refused, again. «ещё раз» alone is AGAIN
+    "retry": r"try again|try it again|retry|попробуй (?:еще раз|снова|опять)|еще раз попробуй|повтори попытку",
     # right after a send only (UNDO_S): it stops the turn that text started; at any other time it goes to the model
     "undo": r"stop|stop it|wait|no wait|not that|cancel (?:that|it)|why did you send (?:that|it)|стой|стоп|не то|"
             r"отмени|зачем ты отправил",
@@ -127,6 +134,7 @@ class Radio:
         self._cut_speech: Speech | None = None  # the brain's words you cut: «go on» says them from that sentence
         self._quiet_until = 0.0  # «be quiet»
         self._sent_to: tuple[str, str, float] | None = None  # the session a text just went into: its id, name, when
+        self._refused: tuple[Action, str, float] | None = None  # refused for a passing reason: «try again» repeats it
 
     # --- the loops ---
 
@@ -259,6 +267,7 @@ class Radio:
                     return "Okay, dropped."
                 said = self.hands.do(replace(action, text=words), self.sessions)
                 self._sent(action, said)
+                self._refusal(replace(action, text=words), words, said)
                 return said
         if self._pending is not None:
             action, at, asked = self._pending
@@ -285,6 +294,15 @@ class Radio:
         if kind == "go_on":
             rest, self._cut_speech = (self._cut_speech.rest() if self._cut_speech is not None else ""), None
             return rest or "There's nothing left of it.", False
+        if kind == "retry":
+            refused, self._refused = self._refused, None
+            if refused is None or self.clock() - refused[2] > RETRY_S:
+                return None
+            action, asked = refused[0], refused[1]
+            said = self._do(action, asked)
+            self._sent(action, said)
+            self._refusal(action, asked, said)  # refused again for a passing reason: it may be tried once more
+            return said, False
         if kind == "undo":
             sent, self._sent_to = self._sent_to, None
             if sent is None or self.clock() - sent[2] > UNDO_S:
@@ -293,6 +311,11 @@ class Radio:
         if kind == "end":
             return "Over.", True
         return None
+
+    def _refusal(self, action: Action, words: str, said: str) -> None:
+        """An action refused for a passing reason: «try again» within RETRY_S repeats it (0.3.0)."""
+        if TRANSIENT.search(said):
+            self._refused = (action, words, self.clock())
 
     def _sent(self, action: Action, said: str) -> None:
         """A text went into a session: «stop / not that» next stops the turn it started (0.3.0)."""
@@ -327,6 +350,7 @@ class Radio:
             else:
                 said.append(self._do(action, words))
                 self._sent(action, said[-1])
+                self._refusal(action, words, said[-1])
         if confirm is not None:
             self._pending = (confirm, self.clock(), words)
         if decision.dictate is not None:

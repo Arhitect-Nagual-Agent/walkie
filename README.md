@@ -86,7 +86,8 @@ edges; issues welcome.
   `/plan` and `/status`. What Codex then does shows in its panel: walkie says it typed the command, not that it ran.
 - **Answers short phrases on its own.** "Are you there?", "repeat", "go on" (the rest of an answer you cut), "be
   quiet" (an hour without its own news), "you can talk again", "thanks" — at once, in English or Russian, with no
-  model call. "Stop" or "not that" right after walkie sent a text stops the turn that text started.
+  model call. "Stop" or "not that" right after walkie sent a text stops the turn that text started; "try again" after
+  a refusal that passes (you were typing, VS Code wasn't in front, a tab didn't come up) repeats it.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
