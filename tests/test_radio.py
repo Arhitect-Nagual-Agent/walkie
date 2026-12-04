@@ -1083,3 +1083,36 @@ def test_a_dictation_is_closed_later_than_a_phrase(monkeypatch):
     radio._long_phrase = True
     assert radio.listen(5.0, ack=False) == "a long dictation"
     assert slow.committed_after >= 1.1  # not at a phrase's 0.5 s
+
+
+# --- 0.3.0, batch 4 — «close file access» by voice, without the model; there is no opening it by voice ---
+
+class FakeLookup:
+    def __init__(self):
+        self.closed = 0
+
+    def close_files(self):
+        self.closed += 1
+
+
+def test_close_file_access_by_voice_without_the_model():
+    lookup = FakeLookup()
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["закрой доступ к файлам"], lookup=lookup)
+    radio.step()
+    assert lookup.closed == 1 and parts["brain"].heard == []
+    assert parts["voice"].said == [radio_module.FILES_OFF_SAID]
+
+
+def test_there_is_no_opening_file_access_by_voice():
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    assert radio._local("открой доступ к файлам") is None and radio._local("turn file access on") is None
+
+
+def test_the_radio_closes_the_brains_own_lookup():
+    # one lookup, the brain's: what the voice closes is what the brain reads files through (__main__.build)
+    lookup = FakeLookup()
+    radio, parts = make(FakeMic(), [])
+    parts["brain"].lookup = lookup
+    radio = Radio(**parts, open_line_s=0.3)
+    radio._local("close file access")
+    assert lookup.closed == 1

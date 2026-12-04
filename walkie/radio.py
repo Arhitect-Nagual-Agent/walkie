@@ -99,6 +99,9 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "repeat": r"repeat(?: that| it| please)?|say (?:that |it )?again|what did you (?:just )?say|come again|"
               r"повтори(?: еще раз| пожалуйста)?|что ты сказал|не расслышал",
     "go_on": r"go on|continue|keep going|carry on|next|продолжай|дальше|дочитай|договори",
+    # file access closed by voice — opened only from the keyboard (`walkie files on`): no phrase opens it
+    "files_off": r"(?:close|turn off|shut off|stop) (?:my )?file access|(?:закрой|выключи|отключи|запрети) доступ к "
+                 r"файлам",
     # a dictation for a session (the one named, or the one just talked about, or the only one): «Go ahead.», then the
     # next phrase — long, ended by a long pause — goes into it whole
     "dictate": r"(?:take a note|take dictation|let me dictate|i'll dictate|dictate|запоминай текст|записывай(?: текст| "
@@ -115,6 +118,7 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
            r"пока|все спасибо|отключись|хватит|свободен",
 }.items()}  # «ё» is matched as «е»: the phrase is read so too
 ACK, FILLER = "Yes?", "One sec."
+FILES_OFF_SAID = "File access is off. Only the keyboard turns it back on: walkie files on."
 About = tuple[str, str, str]  # what news is about: «asking» / «waiting» / «done», the session, the call asked for
 NO_BRAIN = "My brain isn't answering right now, so I did nothing."
 NO_LIMIT = "My Claude subscription has hit its limit, so I did nothing."  # said as what it is, not as a failure
@@ -125,9 +129,11 @@ class Radio:
     def __init__(self, *, mic, speaker, wake, listener, voice, brain, watchers, link, hands, senior=None,
                  name: str = "Jarvis", wake_threshold: float = 0.5, barge_in: bool = True,
                  open_line_s: float = OPEN_LINE_S, ack: str = ACK, filler: str = FILLER,
-                 senior_dirs: tuple = (), clock=time.time) -> None:
-        """``listener(keyterms)`` makes a fresh speech-to-text for one phrase; the rest are walkie's parts."""
+                 senior_dirs: tuple = (), clock=time.time, lookup=None) -> None:
+        """``listener(keyterms)`` makes a fresh speech-to-text for one phrase; ``lookup`` — what reads your files
+        (walkie.lookup: «close file access» shuts it); the rest are walkie's parts."""
         self.mic, self.speaker, self.wake, self.listener, self.voice = mic, speaker, wake, listener, voice
+        self.lookup = lookup if lookup is not None else getattr(brain, "lookup", None)  # one, the brain's
         self.brain, self.watchers, self.link, self.hands, self.senior = brain, watchers, link, hands, senior
         self.name, self.threshold, self.barge_in, self.clock = name, wake_threshold, barge_in, clock
         self.open_line_s, self.ack, self.filler = open_line_s, ack, filler
@@ -309,6 +315,11 @@ class Radio:
             return self._piece(), False
         if kind == "go_on" and self._verbatim is not None:
             return self._piece(), False
+        if kind == "files_off":
+            if self.lookup is None:
+                return "I don't look into your files here.", False
+            self.lookup.close_files()
+            return FILES_OFF_SAID, False
         if kind == "dictate":
             session = self._session_named(match.group("name") or "")
             if session is None:

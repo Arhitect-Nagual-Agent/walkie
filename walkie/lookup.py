@@ -15,12 +15,24 @@ FIND_DEPTH = 4  # folders below a session's folder that are looked in
 FIND_LOOKED = 20_000  # files looked at in all: a huge tree is not walked to its end
 SKIPPED = frozenset({"node_modules", "venv", "env", "__pycache__", "dist", "build", "target", "out", "coverage"})
 NO_BRIDGE = "the VS Code bridge isn't connected"
+FILES_OFF = "files.off"  # in walkie's folder: file access closed by voice
 
 
 class Lookup:
-    def __init__(self, link, notes: Path) -> None:
-        """``link`` — walkie's link (its ``bridge``); ``notes`` — the folder the senior writes its notes in."""
+    def __init__(self, link, notes: Path, home: Path) -> None:
+        """``link`` — walkie's link (its ``bridge``); ``notes`` — the folder the senior writes its notes in; ``home``
+        — walkie's own folder, where «close file access» leaves its flag (0.3.0, the radio's files_off)."""
         self._link, self._notes = link, Path(notes)
+        self._flag = Path(home) / FILES_OFF
+
+    def files_open(self) -> bool:
+        """Whether walkie may look into your files: «close file access» by voice shuts it; only the keyboard
+        (``walkie files on``) opens it again — no text a session or a model says can."""
+        return not self._flag.exists()
+
+    def close_files(self) -> None:
+        self._flag.parent.mkdir(parents=True, exist_ok=True)
+        self._flag.write_text("closed by voice; `walkie files on` opens it again\n", encoding="utf-8")
 
     def problems(self) -> str:
         done, detail, data = self._link.bridge("problems")
@@ -72,7 +84,7 @@ class Lookup:
         """The files named ``name`` — «app.py», «README» (no extension: any), «docs/README.md» (a part of the path) —
         in the sessions' folders, down to FIND_DEPTH, not in hidden folders, dependencies or builds."""
         wanted = name.strip().replace("\\", "/").strip("/").lower()
-        if not wanted:  # «../x» finds nothing as it is: the walk never leaves a folder, and a path in it has no «..»
+        if not wanted or not self.files_open():  # «../x» finds nothing as it is: the walk never leaves a folder
             return []
         bare, found, looked = "/" not in wanted, [], 0
         for folder in dict.fromkeys(Path(f) for f in folders):

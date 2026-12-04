@@ -474,7 +474,7 @@ class Brain:
         (load_prompt), handed to it now, so it can start before the first phrase; ``lookup`` — what it reads besides the
         sessions: VS Code's Problems and git, the senior's notes, the files of a project (walkie.lookup.Lookup)."""
         self._model, self._system, self._deadline_s, self._tags = model, system, deadline_s, tags
-        self._codex_typing, self._lookup = codex_typing, lookup
+        self._codex_typing, self.lookup = codex_typing, lookup
         self._history: list[tuple[float, str, str]] = []  # (when, heard, said)
         self._news: list[tuple[float, str]] = []  # what walkie said on its own: agents' words, so data
         model.prepare(system)
@@ -574,11 +574,11 @@ class Brain:
 
     def _look(self, name: str) -> str:
         """What the brain asked to read besides a session, as text for it (walkie.lookup)."""
-        if self._lookup is None:
+        if self.lookup is None:
             return "That can't be read here."
         try:
-            return {"vscode_problems": self._lookup.problems, "vscode_git": self._lookup.git,
-                    "read_senior": self._lookup.senior}[name]()
+            return {"vscode_problems": self.lookup.problems, "vscode_git": self.lookup.git,
+                    "read_senior": self.lookup.senior}[name]()
         except Exception:  # noqa: BLE001 - a failed reading is said as one, never the radio's end
             log.exception("reading %s failed", name)
             return f"{LOOKS[name]} could not be read."
@@ -742,10 +742,12 @@ class Brain:
                     said.append(f"Say «open {file}» if you want it opened." if file else "Which file?")
                 elif not file or not yours(Path(file.replace("\\", "/")).stem or file, words):
                     said.append("Which file? Say its name.")
-                elif self._lookup is None:
+                elif self.lookup is None:
                     said.append("I can't look for files here.")
+                elif not self.lookup.files_open():  # closed by voice: only the keyboard opens it (0.3.0)
+                    said.append("File access is off — turn it on from the keyboard: walkie files on.")
                 else:
-                    found = self._lookup.find(file, folders)
+                    found = self.lookup.find(file, folders)
                     if not found:
                         said.append(f"I didn't find {file} in the sessions' folders.")
                     elif len(found) > 1:
@@ -754,7 +756,7 @@ class Brain:
                     else:
                         decision.actions.append(Action("open", name=found[0].name, text=str(found[0])))
             elif name == "open_senior_note":
-                note = self._lookup.senior_note() if self._lookup is not None else None
+                note = self.lookup.senior_note() if self.lookup is not None else None
                 if not (asks("open", words) and asks("senior", words)):
                     said.append("Say «open the senior's note» if you want it opened.")
                 elif note is None:

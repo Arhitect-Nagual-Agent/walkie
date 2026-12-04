@@ -67,6 +67,9 @@ thanks") goes to the model as before. "Take a note [for name]" / "запомин
 makes the next phrase a dictation: speech-to-text ends it at a pause of 2.5 s, not 0.8 (`DICTATION_SILENCE_S`), and
 walkie closes it at 5 minutes, not 60 s (`MAX_DICTATION_S`); the text then goes into the session whole, as an answer to
 "What should I tell X?" does — and "stop" within a minute stops it. The phrase after it is an ordinary one again.
+"Close file access" / "закрой доступ к файлам" leaves `~/.walkie/files.off` (`walkie.lookup`, the one the brain reads
+files through — the radio takes the brain's); while it is there no file is looked for or opened, whatever asks. No
+phrase opens it: only `walkie files on` at the keyboard — so no text a session or a model says can.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to

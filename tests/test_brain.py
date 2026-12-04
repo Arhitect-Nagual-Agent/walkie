@@ -556,6 +556,10 @@ class FakeLookup:
 
     def __init__(self, files=()):
         self.files, self.looked = [Path(f) for f in files], []
+        self.open = True  # file access (0.3.0: «close file access» by voice)
+
+    def files_open(self):
+        return self.open
 
     def problems(self):
         self.looked.append("problems")
@@ -684,3 +688,12 @@ def test_the_seniors_note_is_opened_when_asked():
     assert decision.actions == [] and decision.say == "Say «open the senior's note» if you want it opened."
     b, _ = brain(calls(("open_senior_note", {})), lookup=lookup)
     assert b.decide("open app.py", editor_view()).actions == []  # «open», but not the senior's: not its note
+
+
+def test_a_file_is_not_opened_while_file_access_is_off():
+    lookup = FakeLookup(["/work/api/app.py"])
+    lookup.open = False
+    b, _ = brain(calls(("open_file", {"name": "app.py"})), lookup=lookup)
+    decision = b.decide("open app.py", editor_view())
+    assert decision.actions == [] and "file access is off" in decision.say.lower()
+    assert lookup.looked == []  # not even looked for

@@ -34,6 +34,7 @@ from walkie.config import (
     is_shim,
     mask,
     set_value,
+    walkie_home,
     write_private,
 )
 
@@ -59,9 +60,13 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("status", help="what walkie sees in your sessions")
     commands.add_parser("devices", help="list audio devices")
     commands.add_parser("say", help="speak a text through your voice").add_argument("text", nargs="+")
+    commands.add_parser("files", help="file access: closed by voice, opened only here").add_argument(
+        "state", choices=["on", "off"])
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if args.command == "files":  # needs no settings: it must work whatever else is missing
+        return files_access(args.state)
     try:
         config = Config.load()
     except ConfigError as error:  # named, so it can be fixed — not a traceback
@@ -99,9 +104,10 @@ def build(config: Config):
     # the voice's socket as it writes them
     model = LiveClaude(config.brain_dir, config.claude_exe, model=config.brain_model, voice=voice.stream,
                        clean=lambda text: for_speech(text, None, tags=voice.tags))
-    # what it reads besides the sessions (0.3.0): VS Code's Problems and git through the bridge, the senior's notes
-    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None,
-                  lookup=Lookup(link, config.home / "notes"))
+    # what it reads besides the sessions (0.3.0): VS Code's Problems and git through the bridge, the senior's notes,
+    # your files — the radio closes that by voice («close file access»), `walkie files on` opens it
+    lookup = Lookup(link, config.home / "notes", config.home)
+    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None, lookup=lookup)
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
@@ -359,6 +365,22 @@ def devices(config: Config, args) -> int:
     import sounddevice as sd
 
     print(sd.query_devices())
+    return 0
+
+
+def files_access(state: str) -> int:
+    """`walkie files on|off`: «close file access» by voice leaves a flag in walkie's folder; only this opens it again
+    (0.3.0, the radio's files_off) — no text a session or a model says can."""
+    from walkie.lookup import FILES_OFF
+
+    flag = walkie_home() / FILES_OFF
+    if state == "off":
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text("closed from the keyboard; `walkie files on` opens it again\n", encoding="utf-8")
+        print("File access is off.")
+    else:
+        flag.unlink(missing_ok=True)
+        print("File access is on.")
     return 0
 
 

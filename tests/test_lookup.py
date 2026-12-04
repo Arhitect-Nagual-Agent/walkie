@@ -21,11 +21,11 @@ PROBLEMS = {"errors": 3, "warnings": 1, "files": [
 
 
 def test_problems_are_told_the_worst_files_first(tmp_path):
-    text = Lookup(FakeLink({"problems": (True, "", PROBLEMS)}), tmp_path).problems()
+    text = Lookup(FakeLink({"problems": (True, "", PROBLEMS)}), tmp_path, tmp_path).problems()
     assert text.splitlines()[0] == "VS Code's Problems: 3 errors, 1 warning."
     assert "- app.py (/work/api/app.py): 2 errors; line 12: name 'page' is not defined" in text
     assert "- test_app.py (/work/api/test_app.py): 1 error, 1 warning; line 3: unused import" in text
-    clean = Lookup(FakeLink({"problems": (True, "", {"errors": 0, "warnings": 0, "files": []})}), tmp_path)
+    clean = Lookup(FakeLink({"problems": (True, "", {"errors": 0, "warnings": 0, "files": []})}), tmp_path, tmp_path)
     assert clean.problems() == "VS Code's Problems: no errors, no warnings."
 
 
@@ -34,18 +34,18 @@ def test_git_is_told_for_each_repository_of_the_window(tmp_path):
               "untracked": 0, "merging": 0},
              {"root": "/work/docs", "branch": "", "ahead": 0, "behind": 1, "changed": 0, "staged": 0, "untracked": 0,
               "merging": 2}]
-    text = Lookup(FakeLink({"git": (True, "", repos)}), tmp_path).git()
+    text = Lookup(FakeLink({"git": (True, "", repos)}), tmp_path, tmp_path).git()
     assert "- api (/work/api): branch main; 3 changed, 1 staged, 0 untracked; 2 ahead, 0 behind" in text
     assert "- docs (/work/docs): no branch (a detached HEAD); 0 changed, 0 staged, 0 untracked; 0 ahead, 1 behind; " \
            "2 files in a merge" in text
-    assert Lookup(FakeLink({"git": (True, "", [])}), tmp_path).git() == "git in VS Code: no repository in this window."
+    assert Lookup(FakeLink({"git": (True, "", [])}), tmp_path, tmp_path).git() == "git in VS Code: no repository in this window."
 
 
 def test_without_the_bridge_it_says_so(tmp_path):
-    lookup = Lookup(FakeLink(on=False), tmp_path)
+    lookup = Lookup(FakeLink(on=False), tmp_path, tmp_path)
     assert lookup.problems() == "VS Code's Problems could not be read: the VS Code bridge isn't connected."
     assert lookup.git() == "git in VS Code could not be read: the VS Code bridge isn't connected."
-    refused = Lookup(FakeLink({"git": (False, "git is off in VS Code", None)}), tmp_path)
+    refused = Lookup(FakeLink({"git": (False, "git is off in VS Code", None)}), tmp_path, tmp_path)
     assert refused.git() == "git in VS Code could not be read: git is off in VS Code."
 
 
@@ -53,11 +53,11 @@ def test_the_seniors_newest_note_is_read(tmp_path):
     (tmp_path / "2026-12-04 10-00-00.md").write_text("# old", encoding="utf-8")
     (tmp_path / "2026-12-05 01-00-00.md").write_text("# The senior\n\nThe docs match the API.", encoding="utf-8")
     (tmp_path / "notes.txt").write_text("not a note", encoding="utf-8")
-    lookup = Lookup(FakeLink(), tmp_path)
+    lookup = Lookup(FakeLink(), tmp_path, tmp_path)
     assert lookup.senior_note() == tmp_path / "2026-12-05 01-00-00.md"
     assert lookup.senior() == "The senior's last note (2026-12-05 01-00-00):\n# The senior\n\nThe docs match the API."
-    assert Lookup(FakeLink(), tmp_path / "none").senior_note() is None
-    assert Lookup(FakeLink(), tmp_path / "none").senior() == "The senior has written no note yet."
+    assert Lookup(FakeLink(), tmp_path / "none", tmp_path).senior_note() is None
+    assert Lookup(FakeLink(), tmp_path / "none", tmp_path).senior() == "The senior has written no note yet."
 
 
 def test_a_file_is_found_by_the_name_you_said_in_the_sessions_folders(tmp_path):
@@ -67,7 +67,7 @@ def test_a_file_is_found_by_the_name_you_said_in_the_sessions_folders(tmp_path):
     for file in ("app.py", "README.md", "docs/README.md", "olddocs/README.md", ".git/app.py", "node_modules/x/app.py",
                  "a/b/c/d/e/deep.py"):
         (api / file).write_text("", encoding="utf-8")
-    lookup = Lookup(FakeLink(), tmp_path / "notes")
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path)
     assert lookup.find("app.py", [api]) == [api / "app.py"]  # not the copies in .git or node_modules
     assert lookup.find("APP", [api, api]) == [api / "app.py"]  # without its extension, any case; a folder twice is one
     assert set(lookup.find("README.md", [api])) == {api / "README.md", api / "docs" / "README.md",
@@ -78,3 +78,22 @@ def test_a_file_is_found_by_the_name_you_said_in_the_sessions_folders(tmp_path):
     assert lookup.find("deep.py", [api]) == []  # deeper than walkie looks
     assert lookup.find("nothing.txt", [api]) == [] and lookup.find("", [api]) == []
     assert lookup.find("../api/app.py", [api / "docs"]) == []  # a name, never a way out of the folder
+
+
+# --- 0.3.0, batch 4: «close file access» by voice; open only from the keyboard (the radio's files_off) ---
+
+def test_file_access_is_closed_by_a_flag_and_then_no_file_is_looked_for(tmp_path):
+    (tmp_path / "app.py").write_text("", encoding="utf-8")
+    lookup = Lookup(FakeLink(), tmp_path / "notes", home=tmp_path)
+    assert lookup.files_open() and lookup.find("app.py", [tmp_path]) == [tmp_path / "app.py"]
+    lookup.close_files()
+    assert not lookup.files_open() and (tmp_path / "files.off").is_file()
+    assert lookup.find("app.py", [tmp_path]) == []  # closed: nothing is looked for, whatever asks
+
+
+def test_walkie_files_on_and_off_from_the_keyboard(tmp_path, monkeypatch, capsys):
+    from walkie.__main__ import main
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path))
+    assert main(["files", "off"]) == 0 and (tmp_path / "files.off").is_file()
+    assert main(["files", "on"]) == 0 and not (tmp_path / "files.off").exists()
+    assert capsys.readouterr().out.splitlines() == ["File access is off.", "File access is on."]
