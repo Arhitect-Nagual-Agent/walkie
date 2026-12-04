@@ -1,0 +1,80 @@
+"""What walkie reads when you ask (0.3.0, the radio's): VS Code's Problems and git through the bridge, the senior's last
+note — each as data for the brain — and a file of a session's project found by the name you said."""
+from walkie.link import OFF_BRIDGE
+from walkie.lookup import Lookup
+
+
+class FakeLink:
+    def __init__(self, answers=None, on=True):
+        self.answers, self.on, self.asked = dict(answers or {}), on, []
+
+    def bridge(self, kind, args=None, timeout=8.0):
+        self.asked.append(kind)
+        if not self.on:
+            return False, OFF_BRIDGE, None
+        return self.answers.get(kind, (True, "", None))
+
+
+PROBLEMS = {"errors": 3, "warnings": 1, "files": [
+    {"file": "/work/api/app.py", "errors": 2, "warnings": 0, "line": 12, "first": "name 'page' is not defined"},
+    {"file": "/work/api/test_app.py", "errors": 1, "warnings": 1, "line": 3, "first": "unused import"}]}
+
+
+def test_problems_are_told_the_worst_files_first(tmp_path):
+    text = Lookup(FakeLink({"problems": (True, "", PROBLEMS)}), tmp_path).problems()
+    assert text.splitlines()[0] == "VS Code's Problems: 3 errors, 1 warning."
+    assert "- app.py (/work/api/app.py): 2 errors; line 12: name 'page' is not defined" in text
+    assert "- test_app.py (/work/api/test_app.py): 1 error, 1 warning; line 3: unused import" in text
+    clean = Lookup(FakeLink({"problems": (True, "", {"errors": 0, "warnings": 0, "files": []})}), tmp_path)
+    assert clean.problems() == "VS Code's Problems: no errors, no warnings."
+
+
+def test_git_is_told_for_each_repository_of_the_window(tmp_path):
+    repos = [{"root": "/work/api", "branch": "main", "ahead": 2, "behind": 0, "changed": 3, "staged": 1,
+              "untracked": 0, "merging": 0},
+             {"root": "/work/docs", "branch": "", "ahead": 0, "behind": 1, "changed": 0, "staged": 0, "untracked": 0,
+              "merging": 2}]
+    text = Lookup(FakeLink({"git": (True, "", repos)}), tmp_path).git()
+    assert "- api (/work/api): branch main; 3 changed, 1 staged, 0 untracked; 2 ahead, 0 behind" in text
+    assert "- docs (/work/docs): no branch (a detached HEAD); 0 changed, 0 staged, 0 untracked; 0 ahead, 1 behind; " \
+           "2 files in a merge" in text
+    assert Lookup(FakeLink({"git": (True, "", [])}), tmp_path).git() == "git in VS Code: no repository in this window."
+
+
+def test_without_the_bridge_it_says_so(tmp_path):
+    lookup = Lookup(FakeLink(on=False), tmp_path)
+    assert lookup.problems() == "VS Code's Problems could not be read: the VS Code bridge isn't connected."
+    assert lookup.git() == "git in VS Code could not be read: the VS Code bridge isn't connected."
+    refused = Lookup(FakeLink({"git": (False, "git is off in VS Code", None)}), tmp_path)
+    assert refused.git() == "git in VS Code could not be read: git is off in VS Code."
+
+
+def test_the_seniors_newest_note_is_read(tmp_path):
+    (tmp_path / "2026-12-04 10-00-00.md").write_text("# old", encoding="utf-8")
+    (tmp_path / "2026-12-05 01-00-00.md").write_text("# The senior\n\nThe docs match the API.", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("not a note", encoding="utf-8")
+    lookup = Lookup(FakeLink(), tmp_path)
+    assert lookup.senior_note() == tmp_path / "2026-12-05 01-00-00.md"
+    assert lookup.senior() == "The senior's last note (2026-12-05 01-00-00):\n# The senior\n\nThe docs match the API."
+    assert Lookup(FakeLink(), tmp_path / "none").senior_note() is None
+    assert Lookup(FakeLink(), tmp_path / "none").senior() == "The senior has written no note yet."
+
+
+def test_a_file_is_found_by_the_name_you_said_in_the_sessions_folders(tmp_path):
+    api = tmp_path / "api"
+    for folder in ("docs", "olddocs", ".git", "node_modules/x", "a/b/c/d/e"):
+        (api / folder).mkdir(parents=True)
+    for file in ("app.py", "README.md", "docs/README.md", "olddocs/README.md", ".git/app.py", "node_modules/x/app.py",
+                 "a/b/c/d/e/deep.py"):
+        (api / file).write_text("", encoding="utf-8")
+    lookup = Lookup(FakeLink(), tmp_path / "notes")
+    assert lookup.find("app.py", [api]) == [api / "app.py"]  # not the copies in .git or node_modules
+    assert lookup.find("APP", [api, api]) == [api / "app.py"]  # without its extension, any case; a folder twice is one
+    assert set(lookup.find("README.md", [api])) == {api / "README.md", api / "docs" / "README.md",
+                                                  api / "olddocs" / "README.md"}
+    # a part of its path tells them apart — whole folder names: «docs/» is not the end of «olddocs/»
+    assert lookup.find("docs/README.md", [api]) == [api / "docs" / "README.md"]
+    assert lookup.find("api/README.md", [api]) == [api / "README.md"]  # «the README of the API»: the project by name
+    assert lookup.find("deep.py", [api]) == []  # deeper than walkie looks
+    assert lookup.find("nothing.txt", [api]) == [] and lookup.find("", [api]) == []
+    assert lookup.find("../api/app.py", [api / "docs"]) == []  # a name, never a way out of the folder

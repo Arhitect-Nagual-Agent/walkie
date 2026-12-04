@@ -5,8 +5,9 @@ from walkie.sessions import Session
 
 
 class FakeLink:
-    def __init__(self, tabs=(), linked=("s1",), bridge_ok=True):
+    def __init__(self, tabs=(), linked=("s1",), bridge_ok=True, details=None, refusals=None):
         self._tabs, self.linked, self.bridge_ok = list(tabs), list(linked), bridge_ok
+        self.details, self.refusals = dict(details or {}), dict(refusals or {})  # the bridge's words, by command
         self.sent, self.bridged = [], []
 
     def send(self, session, kind, text="", args="", timeout=8.0):
@@ -17,7 +18,11 @@ class FakeLink:
         self.bridged.append((kind, args or {}))
         if kind == "claude_new":
             self.linked.append("new-1")
-        return (True, "", None) if self.bridge_ok else (False, OFF_BRIDGE, None)
+        if not self.bridge_ok:
+            return False, OFF_BRIDGE, None
+        if kind in self.refusals:
+            return False, self.refusals[kind], None
+        return True, self.details.get(kind, ""), None
 
     def tabs(self):
         return self._tabs
@@ -197,3 +202,35 @@ def test_a_stop_of_an_idle_session_is_said_plainly():
             return False, "no turn is running"
 
     assert hands(Idle()).do(Action("stop", "s1", "Login bug"), [CLAUDE]) == "Login bug isn't running anything."
+
+
+# --- 0.3.0, batch 2: the radio's tabs and editor, through the bridge ---
+
+def test_a_tab_is_closed_pinned_and_unpinned_through_the_bridge():
+    link = FakeLink()
+    h = hands(link)
+    assert [h.do(Action(kind, name="app.py"), []) for kind in ("close", "pin", "unpin")] == [
+        "Closed app.py.", "Pinned app.py.", "Unpinned app.py."]
+    assert link.bridged == [("close", {"label": "app.py"}), ("pin", {"label": "app.py"}), ("unpin", {"label": "app.py"})]
+
+
+def test_a_tab_already_as_asked_is_said_so():
+    link = FakeLink(details={"pin": "already pinned", "unpin": "not pinned"})
+    assert hands(link).do(Action("pin", name="app.py"), []) == "app.py is already pinned."
+    assert hands(link).do(Action("unpin", name="app.py"), []) == "app.py isn't pinned."
+
+
+def test_files_are_saved_and_opened_through_the_bridge():
+    link = FakeLink()
+    assert hands(link).do(Action("save"), []) == "Saved all files."
+    assert hands(link).do(Action("open", name="app.py", text="/work/api/app.py"), []) == "Opened app.py."
+    assert link.bridged == [("save_all", {}), ("open_file", {"path": "/work/api/app.py"})]
+
+
+def test_the_editor_without_the_bridge_or_refused_by_vscode_says_so():
+    for action in (Action("close", name="app.py"), Action("save"), Action("open", name="app.py", text="/w/app.py")):
+        assert hands(FakeLink(bridge_ok=False)).do(action, []) == (
+            "The VS Code bridge isn't connected — is the walkie-bridge extension installed?")
+    refused = FakeLink(refusals={"close": "two tabs are named «app.py» — I can't tell them apart"})
+    assert hands(refused).do(Action("close", name="app.py"), []) == (
+        "VS Code: two tabs are named «app.py» — I can't tell them apart.")

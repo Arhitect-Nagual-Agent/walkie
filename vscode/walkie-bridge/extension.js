@@ -2,10 +2,12 @@
 //
 // walkie hears you; this sees and moves the editor: it tells walkie the tabs of every column as they are (name, kind,
 // pinned, active), shows a tab, reopens a closed Claude Code session by its id, opens a new one, opens a Codex thread by
-// its id or Codex's side bar — all through VS Code's own API, no key pressed. Only what walkie uses is here.
+// its id or Codex's side bar, a new Codex thread; closes, pins or unpins the tab you named, opens a file walkie found,
+// saves all, reads Problems and git (0.3.0) — all through VS Code's own API, no key pressed. Only what walkie uses is here.
 //
 // Only an allowlist: every command is one of RUN's, its arguments checked here — no command by name, no terminal, no
-// text typed anywhere. The bridge opens no port of its own: it asks walkie's (127.0.0.1) «anything for me?», and
+// text typed anywhere, a file opened only inside this window's folders or walkie's notes. The bridge opens no port of
+// its own: it asks walkie's (127.0.0.1) «anything for me?», and
 // walkie holds the question until it has a command (a long poll). Each request carries an HMAC of itself under the
 // token in ~/.walkie/link.token (the token itself never goes on the wire), and each answer must carry walkie's own
 // HMAC of it: a program that took the port while walkie was down learns nothing and is not obeyed.
@@ -162,6 +164,62 @@ const RUN = {
     await vscode.commands.executeCommand('chatgpt.newChat')
     return done()
   },
+  // 0.3.0, batch 2 — the radio's tabs and editor
+  close: async args => { // the tab you named, only when you asked to close it (walkie decides that)
+    const found = named(args)
+    const closed = await vscode.window.tabGroups.close(found.tab, true)
+    return closed ? done() : refused('the tab did not close — VS Code may be asking you something')
+  },
+  pin: async args => pin(named(args), true),
+  unpin: async args => pin(named(args), false),
+  open_file: async args => { // a file walkie found in a session's folder, or the senior's note — kept open, no preview
+    const file = String(args.path || '')
+    if (!path.isAbsolute(file)) return refused('not a full path')
+    let real
+    try {
+      real = fs.realpathSync(file)
+    } catch {
+      return refused('no such file')
+    }
+    if (!fs.statSync(real).isFile()) return refused('not a file')
+    const roots = [...(vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath), path.join(home(), 'notes')]
+    if (!roots.some(root => inside(real, root))) return refused("outside this window's folders")
+    await vscode.window.showTextDocument(vscode.Uri.file(real), { preview: false })
+    return done()
+  },
+  problems: async () => { // errors and warnings in Problems, the worst files first
+    let errors = 0
+    let warnings = 0
+    const files = []
+    for (const [uri, list] of vscode.languages.getDiagnostics()) {
+      const bad = list.filter(d => d.severity === vscode.DiagnosticSeverity.Error)
+      const weak = list.filter(d => d.severity === vscode.DiagnosticSeverity.Warning)
+      if (!bad.length && !weak.length) continue
+      errors += bad.length
+      warnings += weak.length
+      const first = bad[0] || weak[0]
+      files.push({ file: uri.fsPath, errors: bad.length, warnings: weak.length, line: first.range.start.line + 1,
+        first: String(first.message).slice(0, MESSAGE_CHARS) })
+    }
+    files.sort((a, b) => b.errors - a.errors || b.warnings - a.warnings)
+    return { ok: true, detail: '', data: { errors, warnings, files: files.slice(0, 12) } }
+  },
+  git: async () => { // each repository of the window: branch, what is not committed, ahead and behind
+    const extension = vscode.extensions.getExtension('vscode.git')
+    if (!extension) return refused('git is off in VS Code')
+    const api = (extension.isActive ? extension.exports : await extension.activate()).getAPI(1)
+    const repositories = api.repositories.map(repository => {
+      const head = repository.state.HEAD || {}
+      return { root: repository.rootUri.fsPath, branch: head.name || '', ahead: head.ahead || 0, behind: head.behind || 0,
+        changed: repository.state.workingTreeChanges.length, staged: repository.state.indexChanges.length,
+        untracked: (repository.state.untrackedChanges || []).length, merging: repository.state.mergeChanges.length }
+    })
+    return { ok: true, detail: '', data: repositories }
+  },
+  save_all: async () => {
+    await vscode.commands.executeCommand('workbench.action.files.saveAll')
+    return done()
+  },
 }
 
 async function run(command) {
@@ -217,6 +275,27 @@ async function shown(found, ms) {
     await sleep(100)
   }
   return false
+}
+
+/** Pins or unpins the tab: brought up first (VS Code pins the editor in front), then checked. */
+async function pin(found, pinned) {
+  if (found.tab.isPinned === pinned) return done(pinned ? 'already pinned' : 'not pinned')
+  await show(found)
+  await vscode.commands.executeCommand(pinned ? 'workbench.action.pinEditor' : 'workbench.action.unpinEditor')
+  const again = named({ label: found.label, column: found.group.viewColumn })
+  return again.tab.isPinned === pinned ? done() : refused(pinned ? 'the tab did not pin' : 'the tab did not unpin')
+}
+
+/** Whether ``file`` (a real path) lies inside ``root``, links resolved. */
+function inside(file, root) {
+  let real
+  try {
+    real = fs.realpathSync(root)
+  } catch {
+    return false
+  }
+  const relative = path.relative(real, file)
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
 }
 
 function done(detail = '') {

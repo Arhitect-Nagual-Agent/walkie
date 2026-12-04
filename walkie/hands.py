@@ -2,7 +2,8 @@
 
 * Claude Code: tasks, stops and slash commands go through the plugin inside the session (``link.send``); the
   plugin puts a task in as your own prompt and answers whether it started. Nothing is typed.
-* VS Code: tabs are shown, closed sessions and Codex threads are opened through the bridge (``link.bridge``).
+* VS Code: tabs are shown, closed sessions and Codex threads are opened through the bridge (``link.bridge``); the tab
+  you named is closed, pinned or unpinned, a file walkie found is opened, all files saved (0.3.0, the radio's).
 * Codex: its chat box takes no text from outside, so the bridge opens Codex's side bar and the keyboard types
   (Windows; ``keyboard.py``) — your words, a new thread's task (the bridge's ``codex_new`` first) and Codex's own
   commands /goal, /compact, /plan, /status (0.3.0).
@@ -29,6 +30,7 @@ SENT_AGAIN_S = 120.0  # the same text to the same session this soon is not sent 
 WORDS = re.compile(r"\w+")
 NO_PLUGIN = "{name} isn't on the link — is the walkie-link plugin installed in Claude Code?"
 NO_BRIDGE = "the VS Code bridge isn't connected — is the walkie-bridge extension installed?"
+TAB_SAID = {"close": "Closed", "pin": "Pinned", "unpin": "Unpinned"}
 
 
 class Hands:
@@ -71,6 +73,14 @@ class Hands:
                 return self.codex_new(action.text)
             if action.kind == "codex_command":
                 return self.codex_command(action.text, action.args)
+            if action.kind in TAB_SAID:
+                return self.tab(action.kind, action.name)
+            if action.kind == "save":
+                done, detail, _ = self._link.bridge("save_all")
+                return "Saved all files." if done else _bridge_why(detail)
+            if action.kind == "open":  # a path walkie found itself (walkie.lookup), never one a model wrote
+                done, detail, _ = self._link.bridge("open_file", {"path": action.text})
+                return f"Opened {action.name}." if done else _bridge_why(detail)
         except Exception:  # noqa: BLE001 - one broken action must not take the radio down; it is said
             log.exception("the action %s failed", action.kind)
             return f"That didn't work: {action.kind} {action.name} failed."
@@ -151,6 +161,17 @@ class Hands:
         way). What it did shows in Codex's panel: walkie says it typed it, not that it was done."""
         said = self._to_codex(f"/{command} {args}".strip())
         return f"Typed /{command} into Codex." if said == "Sent to Codex." else said
+
+    def tab(self, kind: str, label: str) -> str:
+        """The tab you named closed, pinned or unpinned (0.3.0, the radio's) — or why not."""
+        done, detail, _ = self._link.bridge(kind, {"label": label})
+        if not done:
+            return _bridge_why(detail)
+        if detail == "already pinned":
+            return f"{label} is already pinned."
+        if detail == "not pinned":
+            return f"{label} isn't pinned."
+        return f"{TAB_SAID[kind]} {label}."
 
     def _to_codex(self, text: str) -> str:
         if self._keyboard is None:

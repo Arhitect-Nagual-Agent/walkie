@@ -121,6 +121,13 @@ The checks held in code (`brain.Brain._decision`), keyword-based and failing clo
 | `stop_session` | "stop / abort / cancel…", the session named | refused; another session than the one named: "Stop X?" |
 | `slash_command` | its own words (`COMMANDS_ASKED`: "compact", "switch … to sonnet"…), not negated, not asked about | refused; `/clear` and `/goal` always ask first; arguments not made of your words are read back |
 | `send_task` to Codex | `WALKIE_CODEX_TYPING=1` (Windows) | "I can't type into Codex on this system." |
+| `close_tab`, `pin_tab`, `unpin_tab` | "close / закрой…", "pin / закрепи…", "unpin / открепи…" — not negated, not asked about — and a word of the tab's label | refused; the tab not named: "Close X?" |
+| `save_all` | "save / сохрани…" | refused |
+| `open_file` | "open / show / открой…" and the file's name made of your words | refused; the path is walkie's own — found in the live sessions' folders (`walkie/lookup.py`: four levels down, no hidden folders, dependencies or builds), never a model's; two files of that name: "Which one?" |
+| `open_senior_note` | "open" and "senior" | refused |
+| `vscode_problems`, `vscode_git`, `read_senior` | nothing — they only read | their text comes back as data, like a session's last messages, and the model answers it |
+
+A dot inside a word — "app.py", "api.md" — ends no sentence for these checks: "is app.py open?" asks about it.
 
 ## The link (walkie/link.py)
 
@@ -156,8 +163,11 @@ A command nobody takes within the timeout is withdrawn, so it can't arrive later
 `/bridge/result`, `/bridge/bye`. The window that came in front last is the one walkie steers. The allowlist
 (`vscode/walkie-bridge/extension.js`, `RUN`) is exactly what walkie sends: `show`, `claude_open`, `claude_new`,
 `claude_last`, `codex_open`, `codex_sidebar`, `codex_new` (0.3.0: Codex's own `chatgpt.newChat`; the task is then typed
-into it like any Codex message). A command VS Code holds (a dialog nobody answers) is answered after 6 s,
-before walkie stops waiting at 8.
+into it like any Codex message), and 0.3.0's editor: `close`, `pin`, `unpin` (the tab by its label; one of two alike
+is refused), `open_file` (a full path of a real file, links resolved, inside the window's folders or walkie's notes
+folder — anything else is refused), `save_all`, `problems` (errors and warnings, the worst twelve files) and `git`
+(each repository: branch, changes, ahead, behind). A command VS Code holds (a dialog nobody answers) is answered after
+6 s, before walkie stops waiting at 8.
 
 ## The eyes (walkie/sessions.py)
 

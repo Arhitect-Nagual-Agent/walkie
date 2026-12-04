@@ -82,6 +82,7 @@ def build(config: Config):
     from walkie.hands import Hands
     from walkie.keyboard import make_keyboard
     from walkie.link import Link
+    from walkie.lookup import Lookup
     from walkie.radio import Radio
     from walkie.senior import Senior
     from walkie.stt import make_listener
@@ -97,7 +98,9 @@ def build(config: Config):
     # the voice's socket as it writes them
     model = LiveClaude(config.brain_dir, config.claude_exe, model=config.brain_model, voice=voice.stream,
                        clean=lambda text: for_speech(text, None, tags=voice.tags))
-    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None)
+    # what it reads besides the sessions (0.3.0): VS Code's Problems and git through the bridge, the senior's notes
+    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None,
+                  lookup=Lookup(link, config.home / "notes"))
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),

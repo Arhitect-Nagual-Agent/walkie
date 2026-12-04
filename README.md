@@ -76,14 +76,18 @@ edges; issues welcome.
   words, walkie reads it back first.
 - **Moves your editor.** Shows a session's tab, reopens one of the last five Claude Code sessions you closed in the
   past two days by name, opens one of your ten newest Codex threads — through a VS Code extension that uses VS Code's
-  own API.
+  own API. "Close app.py", "pin the backend tab", "open the README of the API", "save all" — a tab only when you name
+  it, a file only from your sessions' folders, found by walkie by the name you said.
+- **Tells you what VS Code knows.** "Any errors?" — what's in Problems, the worst files first; "what's not
+  committed?" — each repository's branch, changes, ahead and behind.
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
 - **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
   thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
   `/plan` and `/status`. What Codex then does shows in its panel: walkie says it typed the command, not that it ran.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
-  keeps the details in a note.
+  keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
+  of you.
 
 ## How it's different
 
@@ -184,6 +188,7 @@ part is one file with one job:
 | [`walkie/sessions.py`](walkie/sessions.py) | the eyes: Claude Code and Codex transcripts → sessions and events |
 | [`walkie/link.py`](walkie/link.py) | the local server the plugin and the bridge talk to, signed both ways |
 | [`walkie/hands.py`](walkie/hands.py) | actions → plugin / bridge / keyboard, outcomes in plain words |
+| [`walkie/lookup.py`](walkie/lookup.py) | what walkie reads on request: Problems and git (bridge), the senior's last note, a file by the name you said |
 | [`walkie/senior.py`](walkie/senior.py) | the senior Claude Code session |
 | [`walkie/llm.py`](walkie/llm.py) | what a brain must be (`Model`) — for whoever swaps it |
 | [`walkie/stt.py`](walkie/stt.py), [`tts.py`](walkie/tts.py), [`wake.py`](walkie/wake.py), [`audio.py`](walkie/audio.py) | ears and voice |
@@ -312,7 +317,9 @@ What leaves your machine:
 - **To Anthropic, through Claude Code — the brain:** what you say, as text, and the last half hour of the
   conversation; the digest — each session's name, folder name and state, what it was asked and said last, its latest
   steps and what it asks permission for (a command or a path), the names of closed sessions and Codex threads, tab
-  names; and what walkie reads on your request. It runs as your own Claude Code session would — your account, your
+  names; and what walkie reads on your request — a session's last messages, and when you ask for them VS Code's Problems
+  (file paths and the first message of each), git's state (repository paths, branch, counts) or the senior's last
+  note. It runs as your own Claude Code session would — your account, your
   plan — but with no tools, none of your MCP servers, settings, hooks or plugins, without your CLAUDE.md and memory
   (where your Claude Code has `--safe-mode`), and it isn't saved as a session.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
