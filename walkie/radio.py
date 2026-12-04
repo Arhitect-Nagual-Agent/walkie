@@ -77,6 +77,8 @@ SENTENCE = re.compile(r"(?:[^.!?]|[.!?]+(?![\s*_)\]\"'»”]|$))*[.!?]+[*_)\]\"'
 SPOKEN_PATH = re.compile(r"\s*\(\s*`[^`]*[\\/][^`]*`\s*\)|\s*`[^`]*[\\/][^`]*`")
 # 0.3.0, batch 3 — the radio's short phrases, done at once without the model: the phrase whole, never a word in one
 QUIET_S = 3600.0  # «be quiet»: walkie's own news is held this long (the brain still gets it)
+UNDO_S = 60.0  # «stop / not that» this soon after a send stops the turn that text started
+SENT = ("Sent to", "Queued for")  # the hands' words for a text that went in
 LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "quiet": r"(?:be |keep |stay )?quiet(?: please)?|shush|hush|shut up|mute yourself|тихо|помолчи|замолчи|молчи|"
              r"не мешай",
@@ -86,6 +88,9 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "repeat": r"repeat(?: that| it| please)?|say (?:that |it )?again|what did you (?:just )?say|come again|"
               r"повтори(?: еще раз| пожалуйста)?|что ты сказал|не расслышал",
     "go_on": r"go on|continue|keep going|carry on|продолжай|дальше|дочитай|договори",
+    # right after a send only (UNDO_S): it stops the turn that text started; at any other time it goes to the model
+    "undo": r"stop|stop it|wait|no wait|not that|cancel (?:that|it)|why did you send (?:that|it)|стой|стоп|не то|"
+            r"отмени|зачем ты отправил",
     "end": r"that'?s all(?: thanks| thank you)?|over and out|bye|goodbye|thanks|thank you|thanks bye|отбой|спасибо|"
            r"пока|все спасибо|отключись|хватит|свободен",
 }.items()}  # «ё» is matched as «е»: the phrase is read so too
@@ -121,6 +126,7 @@ class Radio:
         self._last_said = ""  # «repeat» (0.3.0)
         self._cut_speech: Speech | None = None  # the brain's words you cut: «go on» says them from that sentence
         self._quiet_until = 0.0  # «be quiet»
+        self._sent_to: tuple[str, str, float] | None = None  # the session a text just went into: its id, name, when
 
     # --- the loops ---
 
@@ -249,8 +255,11 @@ class Radio:
             action, at = self._dictating
             self._dictating = None
             if now - at <= CONFIRM_S:
-                return "Okay, dropped." if CANCEL.match(words) else self.hands.do(replace(action, text=words),
-                                                                                    self.sessions)
+                if CANCEL.match(words):
+                    return "Okay, dropped."
+                said = self.hands.do(replace(action, text=words), self.sessions)
+                self._sent(action, said)
+                return said
         if self._pending is not None:
             action, at, asked = self._pending
             self._pending = None
@@ -276,9 +285,19 @@ class Radio:
         if kind == "go_on":
             rest, self._cut_speech = (self._cut_speech.rest() if self._cut_speech is not None else ""), None
             return rest or "There's nothing left of it.", False
+        if kind == "undo":
+            sent, self._sent_to = self._sent_to, None
+            if sent is None or self.clock() - sent[2] > UNDO_S:
+                return None  # «stop» with nothing just sent: the model's to work out
+            return self.hands.do(Action("stop", sent[0], sent[1]), self.sessions), False
         if kind == "end":
             return "Over.", True
         return None
+
+    def _sent(self, action: Action, said: str) -> None:
+        """A text went into a session: «stop / not that» next stops the turn it started (0.3.0)."""
+        if action.kind == "send" and said.startswith(SENT):
+            self._sent_to = (action.session, action.name, self.clock())
 
     def think(self, words: str, called: bool) -> Decision:
         future = self._pool.submit(self.brain.decide, words, self.view(), called)
@@ -307,6 +326,7 @@ class Radio:
                 said.append(f"Already sent that to {called_name(action.name)}.")
             else:
                 said.append(self._do(action, words))
+                self._sent(action, said[-1])
         if confirm is not None:
             self._pending = (confirm, self.clock(), words)
         if decision.dictate is not None:

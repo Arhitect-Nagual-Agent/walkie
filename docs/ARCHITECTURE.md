@@ -51,7 +51,9 @@ The short phrases walkie does itself (`radio.LOCAL`, English and Russian, "ё" r
 phrase — "are you there with the backend logs" goes to the model. "Repeat" says the last thing walkie said (not "Yes?"
 or "One sec."); "go on" says an answer you cut from the sentence you cut it in (`Speech.rest`), worked out only when
 asked; "be quiet" closes the line and holds walkie's own news for an hour — the brain still gets it — until "you can
-talk again"; "thanks", "that's all", "bye" end the talk with "Over."
+talk again"; "thanks", "that's all", "bye" end the talk with "Over." "Stop", "wait", "not that", "стой", "не то"
+within 60 s of a text that went into a session (sent or dictated — not one that failed) stop the turn it started in
+that very session, once; at any other time they go to the model.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to

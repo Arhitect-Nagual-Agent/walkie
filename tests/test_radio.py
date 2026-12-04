@@ -827,3 +827,46 @@ def test_be_quiet_closes_the_line():
 def test_the_short_phrases_in_both_languages(words, said):
     radio, _ = make(FakeMic(), [])
     assert radio._local(words)[0] == said
+
+
+# --- 0.3.0, batch 3b — «stop / not that» right after a send stops the turn that text started (the radio's) ---
+
+def test_stop_right_after_a_send_stops_the_turn_that_text_started():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["tell docs to push", "стой"], Decision(actions=[Action("send", "d1", "Docs", "push")]))
+    mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
+    radio.step()
+    assert [(a.kind, a.session) for a in parts["hands"].done] == [("send", "d1"), ("stop", "d1")]
+    assert len(parts["brain"].heard) == 1  # the model was not asked which session
+
+
+def test_stop_long_after_a_send_or_with_nothing_sent_goes_to_the_model():
+    now = [1_800_000_000.0]
+    radio, parts = make(FakeMic(), [], clock=lambda: now[0])
+    assert radio._local("stop") is None  # nothing sent
+    radio._sent_to = ("d1", "Docs", now[0] - 61)
+    assert radio._local("not that") is None and parts["hands"].done == []  # a minute later it is no undo
+    radio._sent_to = ("d1", "Docs", now[0] - 5)
+    radio._local("Не то!")
+    assert [(a.kind, a.session) for a in parts["hands"].done] == [("stop", "d1")]
+
+
+def test_a_send_that_did_not_go_is_no_undo_and_a_second_stop_is_none():
+    now = [1_800_000_000.0]
+    radio, parts = make(FakeMic(), [], clock=lambda: now[0])
+    radio._sent(Action("send", "d1", "Docs", "push"), "Docs isn't on the link — is the walkie-link plugin installed?")
+    assert radio._sent_to is None  # nothing went in: nothing to stop
+    radio._sent(Action("send", "d1", "Docs", "push"), "Sent to Docs.")
+    radio._local("стой")
+    assert radio._local("стой") is None and len(parts["hands"].done) == 1  # one undo per send
+
+
+def test_stop_right_after_a_dictated_text_stops_that_session():
+    waiting = Action("send", "d1", "Docs")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["send something to docs", "push it to main", "not that"],
+                        Decision(say="What should I tell Docs?", dictate=waiting))
+    mic.reply(after_saying(parts, "What should I tell Docs?"), silence(), voice(), voice())
+    mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
+    radio.step()
+    assert [(a.kind, a.session) for a in parts["hands"].done] == [("send", "d1"), ("stop", "d1")]
