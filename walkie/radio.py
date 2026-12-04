@@ -75,6 +75,20 @@ AGAIN = re.compile(r"\b(?:again|once more|ещ[её] раз|снова|повт�
 SENTENCE = re.compile(r"(?:[^.!?]|[.!?]+(?![\s*_)\]\"'»”]|$))*[.!?]+[*_)\]\"'»”]*")
 # a file path in code, with the parentheses around it: not something to read out loud
 SPOKEN_PATH = re.compile(r"\s*\(\s*`[^`]*[\\/][^`]*`\s*\)|\s*`[^`]*[\\/][^`]*`")
+# 0.3.0, batch 3 — the radio's short phrases, done at once without the model: the phrase whole, never a word in one
+QUIET_S = 3600.0  # «be quiet»: walkie's own news is held this long (the brain still gets it)
+LOCAL = {kind: re.compile(pattern) for kind, pattern in {
+    "quiet": r"(?:be |keep |stay )?quiet(?: please)?|shush|hush|shut up|mute yourself|тихо|помолчи|замолчи|молчи|"
+             r"не мешай",
+    "speak": r"you can (?:talk|speak)(?: again| now)?|(?:talk|speak) again|можешь говорить|говори(?: снова| опять)?",
+    "there": r"(?:are )?you (?:still )?(?:there|here)|can you hear me|do you hear me|ты (?:здесь|тут)|тут|"
+             r"(?:ты )?(?:меня )?слышишь(?: меня)?|ты на связи",
+    "repeat": r"repeat(?: that| it| please)?|say (?:that |it )?again|what did you (?:just )?say|come again|"
+              r"повтори(?: еще раз| пожалуйста)?|что ты сказал|не расслышал",
+    "go_on": r"go on|continue|keep going|carry on|продолжай|дальше|дочитай|договори",
+    "end": r"that'?s all(?: thanks| thank you)?|over and out|bye|goodbye|thanks|thank you|thanks bye|отбой|спасибо|"
+           r"пока|все спасибо|отключись|хватит|свободен",
+}.items()}  # «ё» is matched as «е»: the phrase is read so too
 ACK, FILLER = "Yes?", "One sec."
 About = tuple[str, str, str]  # what news is about: «asking» / «waiting» / «done», the session, the call asked for
 NO_BRAIN = "My brain isn't answering right now, so I did nothing."
@@ -104,6 +118,9 @@ class Radio:
         self._recent = collections.deque(maxlen=PREROLL_FRAMES)
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="think")
         self._stop = threading.Event()
+        self._last_said = ""  # «repeat» (0.3.0)
+        self._cut_speech: Speech | None = None  # the brain's words you cut: «go on» says them from that sentence
+        self._quiet_until = 0.0  # «be quiet»
 
     # --- the loops ---
 
@@ -208,6 +225,12 @@ class Radio:
             if forced:
                 self.say(forced)
             return False, False
+        local = self._local(words)
+        if local is not None:  # «are you there?», «repeat», «go on», «be quiet», «thanks» — no model asked
+            said, end = local
+            self.brain.remember(now, words, said)
+            self.say(said)
+            return end, False
         decision = self.think(words, called)
         said, end = self.act(decision, words)  # a tab it read is shown before its words
         if decision.stream is not None:  # its words, still being written: said as they come
@@ -233,6 +256,28 @@ class Radio:
             self._pending = None
             if now - at <= CONFIRM_S and YES.match(words):
                 return self._do(action, asked)
+        return None
+
+    def _local(self, words: str) -> tuple[str, bool] | None:
+        """One of the radio's short phrases, whole (0.3.0, batch 3): (what to say, the conversation ends); None for
+        anything else — that goes to the model."""
+        phrase = " ".join(re.sub(r"[^\w\s']", " ", words.lower().replace("’", "'").replace("ё", "е")).split())
+        kind = next((k for k, pattern in LOCAL.items() if pattern.fullmatch(phrase)), None)  # the phrase whole
+        if kind == "quiet":
+            self._quiet_until = self.clock() + QUIET_S
+            return "Okay, I'll keep quiet for an hour.", True
+        if kind == "speak":
+            self._quiet_until = 0.0
+            return "Okay, I'm talking again.", False
+        if kind == "there":
+            return "I'm here.", False
+        if kind == "repeat":
+            return self._last_said or "I haven't said anything yet.", False
+        if kind == "go_on":
+            rest, self._cut_speech = (self._cut_speech.rest() if self._cut_speech is not None else ""), None
+            return rest or "There's nothing left of it.", False
+        if kind == "end":
+            return "Over.", True
         return None
 
     def think(self, words: str, called: bool) -> Decision:
@@ -369,6 +414,8 @@ class Radio:
         text = for_speech(text, tags=self.voice.tags)
         if not text:
             return True
+        if text not in (self.ack, self.filler):  # what «repeat» says again (0.3.0)
+            self._last_said = text
         log.info("saying %d chars", len(text))
         return self._play(lambda: self.voice.speech(text), threading.Event(), interruptible)
 
@@ -411,8 +458,11 @@ class Radio:
                 log.warning("the brain broke off in the middle of its words")
                 self.say(NO_BRAIN)
                 said = f"{said.rstrip()} {NO_BRAIN}".strip()
+            self._last_said, self._cut_speech = said, None
             return said
         heard = speech.cut(max(0.0, self.speaker.played_s - given[0] / BYTES_PER_S))  # nothing more is said
+        self._last_said = " ".join(part for part in (before, speech.text(0)) if part)
+        self._cut_speech = speech  # «go on»: from the sentence your voice cut it in
         return " ".join(part for part in (before, heard) if part)
 
     def _play(self, chunks, halt: threading.Event, interruptible: bool = True) -> bool:
@@ -462,6 +512,13 @@ class Radio:
         """The oldest piece of news, alone — the rest wait for the next quiet moment. News waits out a conversation:
         what stopped being true meanwhile (still_true) is dropped, never said; nothing else is."""
         now = self.clock()
+        if now < self._quiet_until:  # «be quiet» (0.3.0): the news goes to the brain, unsaid
+            with self._news_lock:
+                held = list(self._news)
+                self._news.clear()
+            for at, text, _ in held:
+                self.brain.note(at, text)
+            return
         with self._news_lock:
             while self._news:
                 at, text, about = self._news[0]

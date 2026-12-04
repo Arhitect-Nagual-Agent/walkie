@@ -24,6 +24,10 @@ idle ──wake word──▶ listen(8 s, "Yes?" after 0.8 s of silence) — the
                   forced? ── a plain "yes" to walkie's own question, or the text dictated for X ──▶ hands
                         │ no
                         ▼
+                  local? ── a short phrase, whole: "are you there?", "repeat", "go on", "be quiet",
+                        │   "you can talk again", "thanks" — said at once, no model (0.3.0)
+                        │ no
+                        ▼
                   think (brain: words as it writes them, or a JSON of actions; a read, another, then words)
                         │ Decision(stream or say, actions, confirm, dictate)
                         ▼
@@ -42,6 +46,12 @@ is said. "I couldn't hear that" is only for a recognition that failed.
 A question walkie asked ("Send that to Docs?", "What should I tell Docs?") lives only in its own conversation. A
 "yes" counts only when it is the whole answer — yes-words and polite words: "okay never mind" or "yes and tell docs
 too" is not a yes.
+
+The short phrases walkie does itself (`radio.LOCAL`, English and Russian, "ё" read as "е") count only as the whole
+phrase — "are you there with the backend logs" goes to the model. "Repeat" says the last thing walkie said (not "Yes?"
+or "One sec."); "go on" says an answer you cut from the sentence you cut it in (`Speech.rest`), worked out only when
+asked; "be quiet" closes the line and holds walkie's own news for an hour — the brain still gets it — until "you can
+talk again"; "thanks", "that's all", "bye" end the talk with "Over."
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to

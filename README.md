@@ -84,6 +84,9 @@ edges; issues welcome.
 - **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
   thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
   `/plan` and `/status`. What Codex then does shows in its panel: walkie says it typed the command, not that it ran.
+- **Answers short phrases on its own.** "Are you there?", "repeat", "go on" (the rest of an answer you cut), "be
+  quiet" (an hour without its own news), "you can talk again", "thanks" — at once, in English or Russian, with no
+  model call.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
