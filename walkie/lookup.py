@@ -3,7 +3,12 @@ senior's last note in ``~/.walkie/notes`` — each a text the brain gets as data
 found by the name you said, so that the path walkie opens is its own, never one a model wrote."""
 from __future__ import annotations
 
+import contextlib
+import getpass
 import os
+import shutil
+import string
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -66,6 +71,18 @@ class Lookup:
             lines.append(line)
         return "\n".join(lines)
 
+    def disks(self, roots: list[str] | None = None, usage=shutil.disk_usage) -> str:
+        """Each disk's free space (0.3.0, the radio's disk_space): sizes only — nothing in a file is read. A disk that
+        cannot be read (no card in the reader) is left out."""
+        said = []
+        for root in disk_roots() if roots is None else roots:
+            try:
+                got = usage(root)
+            except OSError:
+                continue
+            said.append(f"{root} — {got.free / 2**30:.1f} GB free of {got.total / 2**30:.1f} GB")
+        return "Disks: " + "; ".join(said) + "." if said else "No disk could be read."
+
     def senior_note(self) -> Path | None:
         """The senior's newest note: its name is the time it was written."""
         return max(self._notes.glob("*.md"), key=lambda note: note.name, default=None)
@@ -106,6 +123,23 @@ class Lookup:
                     if hit and path not in found:
                         found.append(path)
         return found
+
+
+def disk_roots(platform: str = sys.platform, mask: int | None = None) -> list[str]:
+    """This system's disks: on Windows its drive letters as GetLogicalDrives knows them (``mask``) — no drive is
+    touched to find them, so a card reader with no card neither stalls nor asks; elsewhere «/» and what is mounted
+    under /Volumes, /media/<you> and /mnt."""
+    if platform == "win32":
+        if mask is None:
+            import ctypes
+
+            mask = ctypes.windll.kernel32.GetLogicalDrives()
+        return [f"{letter}:\\" for i, letter in enumerate(string.ascii_uppercase) if mask >> i & 1]
+    found = ["/"]
+    for base in (Path("/Volumes"), Path("/media") / getpass.getuser(), Path("/mnt")):
+        with contextlib.suppress(OSError):
+            found += sorted(str(p) for p in base.iterdir() if p.is_dir() and not p.is_symlink())
+    return found
 
 
 def _count(n: int, word: str) -> str:

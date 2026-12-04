@@ -185,7 +185,8 @@ TAB_KINDS = {"claude": "Claude Code", "codex": "Codex", "file": "file", "diff": 
              "terminal": "terminal", "webview": "web view", "custom": "custom editor"}
 TAB_DONE = {"close": "closed", "pin": "pinned", "unpin": "unpinned"}
 # what the brain may read besides a session: its text comes back as data, then it answers (walkie.lookup)
-LOOKS = {"vscode_problems": "VS Code's Problems", "vscode_git": "git in VS Code", "read_senior": "the senior's note"}
+LOOKS = {"vscode_problems": "VS Code's Problems", "vscode_git": "git in VS Code", "read_senior": "the senior's note",
+         "disk_space": "the disks' free space"}
 
 
 @dataclass(frozen=True)
@@ -462,6 +463,7 @@ def tools(names: list[str], tabs: list[str] = ()) -> list[Tool]:
         Tool("vscode_problems", "Read VS Code's errors and warnings (Problems), then answer.", none),
         Tool("vscode_git", "Read git in VS Code — branch, what is not committed, ahead or behind — then answer.", none),
         Tool("read_senior", "Read the senior's last answer in full (its note), then answer.", none),
+        Tool("disk_space", "Read how much room is free on each disk, then answer.", none),
         Tool("ask_senior", "Hand a question that takes real thought to the senior session.", obj(question=text)),
         Tool("end_talk", "The user ends the conversation.", none),
     ]
@@ -578,7 +580,7 @@ class Brain:
             return "That can't be read here."
         try:
             return {"vscode_problems": self.lookup.problems, "vscode_git": self.lookup.git,
-                    "read_senior": self.lookup.senior}[name]()
+                    "read_senior": self.lookup.senior, "disk_space": self.lookup.disks}[name]()
         except Exception:  # noqa: BLE001 - a failed reading is said as one, never the radio's end
             log.exception("reading %s failed", name)
             return f"{LOOKS[name]} could not be read."

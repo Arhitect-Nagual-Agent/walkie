@@ -97,3 +97,28 @@ def test_walkie_files_on_and_off_from_the_keyboard(tmp_path, monkeypatch, capsys
     assert main(["files", "off"]) == 0 and (tmp_path / "files.off").is_file()
     assert main(["files", "on"]) == 0 and not (tmp_path / "files.off").exists()
     assert capsys.readouterr().out.splitlines() == ["File access is off.", "File access is on."]
+
+
+# --- 0.3.0, batch 4: «how much room is on my disks?» (the radio's disk_space) ---
+
+def test_the_disks_free_space_is_told_disk_by_disk(tmp_path):
+    from collections import namedtuple
+    usage = namedtuple("usage", "total used free")
+    sizes = {"C:\\": usage(476 * 2**30, 356 * 2**30, 120 * 2**30), "D:\\": usage(931 * 2**30, 31 * 2**30, 900 * 2**30)}
+
+    def measured(root):
+        if root not in sizes:
+            raise OSError("the device is not ready")  # a card reader with no card: left out, never a wait
+        return sizes[root]
+
+    text = Lookup(FakeLink(), tmp_path, tmp_path).disks(roots=["C:\\", "E:\\", "D:\\"], usage=measured)
+    assert text == r"Disks: C:\ — 120.0 GB free of 476.0 GB; D:\ — 900.0 GB free of 931.0 GB."
+    assert Lookup(FakeLink(), tmp_path, tmp_path).disks(roots=[], usage=measured) == "No disk could be read."
+
+
+def test_the_disks_of_this_system_are_found(tmp_path):
+    from walkie.lookup import disk_roots
+    assert disk_roots("win32", mask=0b10101) == ["A:\\", "C:\\", "E:\\"]  # GetLogicalDrives' bits, A first
+    assert disk_roots("linux")[0] == "/"
+    roots = disk_roots()
+    assert roots and all(isinstance(r, str) for r in roots)  # this very system's

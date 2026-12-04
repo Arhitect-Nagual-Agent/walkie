@@ -79,7 +79,8 @@ edges; issues welcome.
   own API. "Close app.py", "pin the backend tab", "open the README of the API", "save all" — a tab only when you name
   it, a file only from your sessions' folders, found by walkie by the name you said.
 - **Tells you what VS Code knows.** "Any errors?" — what's in Problems, the worst files first; "what's not
-  committed?" — each repository's branch, changes, ahead and behind.
+  committed?" — each repository's branch, changes, ahead and behind; "how much room is left?" — each disk's free
+  space (sizes only: nothing in a file is read).
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
 - **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
   thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
