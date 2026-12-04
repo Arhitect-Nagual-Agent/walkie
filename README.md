@@ -337,9 +337,12 @@ What leaves your machine:
   plan — but with no tools, none of your MCP servers, settings, hooks or plugins, without your CLAUDE.md and memory
   (where your Claude Code has `--safe-mode`), and it isn't saved as a session.
 - **To Anthropic, through Claude Code, when you ask what is in a file:** that one file, read by a Claude Code of its
-  own — Haiku, Read and Grep only, the file's folder and no other, nothing kept; the brain gets its short answer.
+  own — Haiku, Read and Grep only, the file's folder and no other, without your CLAUDE.md and memory, nothing kept; the
+  brain gets its short answer. A key file (`.env`, `*.pem`, `id_rsa`, `credentials*`, …) is never read: walkie
+  refuses it by name, and that Claude Code has the senior's denylist — a file that asks for the key beside it gets none.
 - **To Anthropic, through Claude Code, when you ask to search the web:** your query, in your own words (a query that
-  isn't yours is not sent) — searched by a Claude Code of its own with WebSearch alone.
+  isn't yours is not sent) — searched by a Claude Code of its own with WebSearch alone, without your CLAUDE.md and
+  memory.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
   question and your own words, the digest, and the files and transcripts the senior reads.
 - **Nothing else.** The wake word, the token and the senior's notes stay on your disk.

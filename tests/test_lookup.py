@@ -208,6 +208,22 @@ def test_a_file_that_is_not_text_two_alike_none_or_access_off_is_not_read(tmp_pa
     assert reader.asked == []  # nothing was read for any of them
 
 
+def test_a_key_file_is_never_read(tmp_path, monkeypatch):
+    _, api = home_with_files(tmp_path, monkeypatch)
+    names = (".env", "id_rsa", "server.pem", "secrets.json", "Credentials.txt")
+    for name in names:
+        (api / name).write_text("TOKEN=abc", encoding="utf-8")
+    aws = tmp_path / ".aws"  # a session started in a key folder
+    aws.mkdir()
+    (aws / "config").write_text("[default]", encoding="utf-8")
+    reader = FakeReader()
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path, reader=reader)
+    for name in names:
+        assert lookup.read_file(name, "what's the key?", [api]) == f"{name} may hold keys: I never read such files."
+    assert lookup.read_file("config", "?", [aws]) == "config may hold keys: I never read such files."
+    assert reader.asked == []
+
+
 def test_the_webs_answer_comes_back_as_data(tmp_path):
     class Searcher:
         def __init__(self, answer):

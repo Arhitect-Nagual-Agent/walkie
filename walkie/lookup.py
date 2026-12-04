@@ -12,9 +12,11 @@ import string
 import sys
 from collections.abc import Iterable
 from datetime import datetime
+from fnmatch import fnmatch
 from pathlib import Path
 
 from walkie.link import OFF_BRIDGE
+from walkie.senior import NEVER_FOLDERS, NEVER_NAMES
 
 FILES_TOLD = 8  # the worst files of Problems told to the brain
 NOTE_CHARS = 12_000
@@ -184,6 +186,9 @@ class Lookup:
             return (f"There are {len(found)} files named {name}: in "
                     f"{', '.join(dict.fromkeys(str(f.parent) for f in found[:4]))}. Which one?")
         path = found[0]
+        if any(fnmatch(path.name.lower(), name.lower()) for name in NEVER_NAMES) or \
+                any(part.lower() in NEVER_FOLDERS for part in path.parts):
+            return f"{path.name} may hold keys: I never read such files."
         try:
             with path.open("rb") as file:
                 head = file.read(4096)
