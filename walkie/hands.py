@@ -56,6 +56,8 @@ class Hands:
         try:
             if action.kind == "send":
                 return self.send(action, session)
+            if action.kind == "type":
+                return self.type(action, session)
             if action.kind == "show":
                 return self.show(action, session)
             if action.kind == "stop":
@@ -95,6 +97,16 @@ class Hands:
             return (f"Sent to {called_name(action.name)}." if detail != "queued"
                     else f"Queued for {called_name(action.name)}, after its turn.")
         return _why(action.name, detail)
+
+    def type(self, action: Action, session: Session | None) -> str:
+        """Your words put into a session's prompt box and left there for you to send (0.3.0, the radio's type): the
+        plugin fills the box of a Claude Code session (after what you had typed in it); Codex's is typed into."""
+        typed = f"Typed into {called_name(action.name)} — send it when you're ready."
+        if session is not None and session.kind == "codex":
+            said = self._to_codex(action.text, send=False)
+            return typed if said == "Sent to Codex." else said
+        done, detail = self._link.send(action.session, "fill", action.text)
+        return typed if done else _why(action.name, detail)
 
     def show(self, action: Action, session: Session | None) -> str:
         if action.text == "codex-thread":
@@ -173,7 +185,7 @@ class Hands:
             return f"{label} isn't pinned."
         return f"{TAB_SAID[kind]} {label}."
 
-    def _to_codex(self, text: str) -> str:
+    def _to_codex(self, text: str, send: bool = True) -> str:
         if self._keyboard is None:
             return "I can't type into Codex on this system yet."
         waiting = self._keyboard.ready()
@@ -183,7 +195,8 @@ class Hands:
         if not done:
             return _bridge_why(detail)
         self._sleep(1.0)  # the side bar takes the keyboard
-        failed = self._keyboard.type_and_send(text)
+        # a keyboard of your own (README, «Hack it») may know no ``send``: a send calls it as it always did
+        failed = self._keyboard.type_and_send(text) if send else self._keyboard.type_and_send(text, send=False)
         return f"Codex: {failed}." if failed else "Sent to Codex."
 
 

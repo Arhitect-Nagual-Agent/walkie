@@ -149,6 +149,7 @@ The checks held in code (`brain.Brain._decision`), keyword-based and failing clo
 |---|---|---|
 | `send_task` | a send word aimed at a session (`asks("send")`: not negated, not asked about — "did you tell…?" —, not "tell me…", not a Russian past tense) — every word of the text yours (`yours`) — and the text keeps at least half of what you dictated for the session (`cut_short`) | "Send that to X?" — or, when the text isn't yours, "Send to X: «…»?"; when it keeps too little, "Send all of it?" with your whole dictation |
 | `send_task` with no text | a send word and the session named | "What should I tell X?"; your next phrase is the text — otherwise "To pass something on to X, say «tell X» and what." |
+| `type_text` (and a `send_task` when your words say "I'll send it myself", "don't send", "сам отправлю") | a typing word (`asks("type")`: "type / insert / вставь / набери…"), the session named, the text made of your words | refused; not your words or not named: "Type «…» into X?"; the plugin's `$.prompt.fill` puts it into the box after your draft — nothing is submitted; Codex: typed with no Enter |
 | `new_session` | "new / start…" — and the text made of your words | refused / read back |
 | `ask_senior` | "senior" — and the question made of your words | "Ask the senior: «…»?" |
 | `stop_session` | "stop / abort / cancel…", the session named | refused; another session than the one named: "Stop X?" |

@@ -41,13 +41,13 @@ class FakeWatchers:
 
 class FakeKeyboard:
     def __init__(self, busy=""):
-        self.busy, self.typed = busy, []
+        self.busy, self.typed, self.unsent = busy, [], []
 
     def ready(self):
         return self.busy
 
-    def type_and_send(self, text):
-        self.typed.append(text)
+    def type_and_send(self, text, send=True):
+        (self.typed if send else self.unsent).append(text)
         return ""
 
 
@@ -234,3 +234,39 @@ def test_the_editor_without_the_bridge_or_refused_by_vscode_says_so():
     refused = FakeLink(refusals={"close": "two tabs are named «app.py» — I can't tell them apart"})
     assert hands(refused).do(Action("close", name="app.py"), []) == (
         "VS Code: two tabs are named «app.py» — I can't tell them apart.")
+
+
+# --- 0.3.0: «type it into the backend, I'll send it myself» — into the prompt box, never sent (the radio's type) ---
+
+def test_a_text_is_typed_into_a_sessions_prompt_box_not_sent():
+    link = FakeLink()
+    said = hands(link).do(Action("type", "s1", "Login bug", "run the tests again"), [CLAUDE])
+    assert said == "Typed into Login bug — send it when you're ready."
+    assert link.sent == [("s1", "fill", "run the tests again", "")]  # the plugin fills its box; nothing is submitted
+    assert "walkie-link plugin" in hands(FakeLink(linked=())).do(Action("type", "s1", "Login bug", "x"), [CLAUDE])
+
+
+def test_codex_gets_a_typed_text_without_the_enter():
+    keyboard = FakeKeyboard()
+    said = hands(FakeLink(), keyboard).do(Action("type", "x1", "Codex", "bump the base image"), [CODEX])
+    assert said == "Typed into Codex — send it when you're ready."
+    assert keyboard.unsent == ["bump the base image"] and keyboard.typed == []
+    assert hands().do(Action("type", "x1", "Codex", "x"), [CODEX]) == "I can't type into Codex on this system yet."
+
+
+def test_the_keyboard_types_without_the_enter_when_told(monkeypatch):
+    import types
+
+    from walkie import keyboard as kb
+
+    board = object.__new__(kb.WindowsKeyboard)  # its keys and window, not Windows' own: this runs everywhere
+    board._user32 = types.SimpleNamespace(GetForegroundWindow=lambda: 7)
+    typed, pressed = [], []
+    board._title = lambda window: "app.py - walkie - Visual Studio Code"
+    board._idle_s = lambda: 60.0
+    board._type = typed.append
+    board._keys = lambda *codes: pressed.append(codes)
+    monkeypatch.setattr(kb.time, "sleep", lambda s: None)
+    assert board.type_and_send("bump" + chr(10) + "the image", send=False) == ""
+    assert typed == ["bump", "the image"] and pressed == [(0x10, 0x0D)]  # a line break only: no Enter
+    assert board.type_and_send("go") == "" and pressed[-1] == (0x0D,)

@@ -35,8 +35,9 @@ class Keyboard(Protocol):
     def ready(self) -> str:
         """"" when typing may start (your hands are off, VS Code is in front), else why not."""
 
-    def type_and_send(self, text: str) -> str:
-        """Types ``text`` into the focused box (line breaks as Shift+Enter) and presses Enter: "" or why not."""
+    def type_and_send(self, text: str, send: bool = True) -> str:
+        """Types ``text`` into the focused box (line breaks as Shift+Enter) and presses Enter — not when ``send`` is
+        False («type it in, I'll send it myself»): "" or why not."""
 
 
 def make_keyboard() -> Keyboard | None:
@@ -90,7 +91,7 @@ class WindowsKeyboard:
             return "I couldn't bring VS Code to the front"
         return ""
 
-    def type_and_send(self, text: str) -> str:
+    def type_and_send(self, text: str, send: bool = True) -> str:
         window = self._user32.GetForegroundWindow()
         if not self._title(window).endswith(WINDOW_TAIL):
             return GONE
@@ -105,6 +106,8 @@ class WindowsKeyboard:
                     return "you started typing — I stopped"
                 self._type(line[at:at + TYPE_CHUNK])
                 time.sleep(CHUNK_S)
+        if not send:  # typed, and left for you to send
+            return ""
         time.sleep(SEND_PAUSE_S)
         if self._user32.GetForegroundWindow() != window:
             return "typed, but not sent: " + GONE

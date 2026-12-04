@@ -73,7 +73,8 @@ edges; issues welcome.
   "API needs your permission to run a command." (Done is announced after turns of three minutes or more.)
 - **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
   Claude Code plugin, not keystrokes; a busy session gets it after its current turn. If the text isn't your own
-  words, walkie reads it back first.
+  words, walkie reads it back first. "Type it into the backend, I'll send it myself" only puts your words into that
+  session's prompt box, after whatever you had typed there — you read it and press Enter.
 - **Moves your editor.** Shows a session's tab, reopens one of the last five Claude Code sessions you closed in the
   past two days by name, opens one of your ten newest Codex threads — through a VS Code extension that uses VS Code's
   own API. "Close app.py", "pin the backend tab", "open the README of the API", "save all" — a tab only when you name

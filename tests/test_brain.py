@@ -832,3 +832,30 @@ def test_with_no_diary_the_brain_is_told_it_is_off():
     b.decide("what did I say yesterday?", view())
     assert "diary is off" in model.asked[1][3].lower() and "WALKIE_DIARY=1" in model.asked[1][3]
 
+
+# --- 0.3.0: «type it into the backend, I'll send it myself» — the radio's type_message ---
+
+def test_a_text_is_typed_into_a_session_on_your_word_and_not_sent():
+    b, _ = brain(calls(("type_text", {"session": "Backend API", "text": "run the tests again"})))
+    decision = b.decide("type into the backend: run the tests again, I'll send it myself", view())
+    assert decision.actions == [Action("type", "b1", "Backend API", "run the tests again")] and decision.confirm is None
+
+
+def test_typing_is_held_to_your_words():
+    b, _ = brain(calls(("type_text", {"session": "Backend API", "text": "run the tests again"})))
+    decision = b.decide("backend, run the tests again", view())  # nothing asks to type
+    assert decision.actions == [] and decision.confirm is None and "type" in decision.say.lower()
+    b, _ = brain(calls(("type_text", {"session": "Backend API", "text": "drop the database"})))
+    decision = b.decide("type into the backend: run the tests", view())  # not your words: read back first
+    assert decision.actions == [] and decision.confirm == Action("type", "b1", "Backend API", "drop the database")
+    assert "drop the database" in decision.say
+    b, _ = brain(calls(("type_text", {"session": "Codex", "text": "bump the image"})))
+    decision = b.decide("type into codex: bump the image", view())  # Codex typing is off here
+    assert decision.actions == [] and "codex" in decision.say.lower()
+
+
+def test_a_send_you_said_not_to_send_is_only_typed():
+    # the model took «put it into the backend, I'll send it myself» for a send: it is typed, never sent
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "run the tests again"})))
+    decision = b.decide("вставь в backend: run the tests again, я сам отправлю", view())
+    assert decision.actions == [Action("type", "b1", "Backend API", "run the tests again")]

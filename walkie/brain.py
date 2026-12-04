@@ -76,7 +76,14 @@ ASKS = {
     "unpin": re.compile(r"\b(unpin|открепи\w*|открепить|распинь\w*)\b", re.I),
     "save": re.compile(r"\b(save|сохрани\w*|сохранить)\b", re.I),
     "open": re.compile(r"\b(open|show|открой\w*|открыть|покажи\w*|показать)\b", re.I),
+    # 0.3.0, the radio's type: into a session's prompt box, not sent
+    "type": re.compile(r"\b(type|insert|paste|draft|вставь\w*|вставить|набер\w*|набрать|набирай|впиши|вписать|вбей|вбить|"
+                       r"напечатай\w*|напечатать)\b", re.I),
 }
+# «…, I'll send it myself», «don't send it», «я сам отправлю»: whatever the model makes of it, nothing is sent — it is
+# only typed into the session's box
+NOT_SENT = re.compile(r"\b(?:i'?ll send it|i will send it|don'?t send|do not send|without sending|не отправляй\w*|"
+                      r"не отсылай\w*|сам отправлю|отправлю сам|без отправки)\b", re.I)
 # the dot of «app.py» or «api.md» ends no sentence: «is app.py open?» asks about it, it is no order (0.3.0)
 DOTTED = re.compile(r"(?<=\w)\.(?=\w)")
 # «tell me…», «ask you…», «ask what it is doing», «скажи, что…», «скажи мне…»: a question to walkie, not a message
@@ -194,8 +201,8 @@ DIARY_OFF = "The diary is off: walkie keeps no past conversations (WALKIE_DIARY=
 
 @dataclass(frozen=True)
 class Action:
-    kind: Literal["send", "show", "stop", "new", "command", "senior", "end", "codex_new", "codex_command", "close", "pin",
-                  "unpin", "save", "open"]
+    kind: Literal["send", "type", "show", "stop", "new", "command", "senior", "end", "codex_new", "codex_command",
+                  "close", "pin", "unpin", "save", "open"]
     session: str = ""  # the session's id
     name: str = ""  # its name as said; a tab's label; a file's name
     text: str = ""  # the task, the question, the command's name; the path of a file to open
@@ -433,6 +440,9 @@ def tools(names: list[str], tabs: list[str] = ()) -> list[Tool]:
         Tool("reply", "Say this to the user out loud. Empty text: stay silent.", obj(text=text)),
         Tool("send_task", "Pass the user's words on to a session as a prompt, verbatim.",
              obj(session=session, text={"type": "string", "description": "The user's words; empty if not said yet."})),
+        Tool("type_text", "Type the user's words into a session's prompt box without sending them — the user reads "
+                          "it and sends it.", obj(session=session, text={"type": "string", "description": "The user's "
+                                                                                                    "words, verbatim."})),
         Tool("read_session", "Read a session's last messages in full, then answer.", obj(session=session)),
         Tool("show_session", "Show a session's tab in VS Code; opens a closed session or a Codex thread.",
              obj(session=session)),
@@ -674,6 +684,8 @@ class Brain:
         said: list[str] = []
         for name, args in calls:
             args = args if isinstance(args, dict) else {}
+            if name == "send_task" and NOT_SENT.search(words):  # you said not to send it: it is only typed
+                name = "type_text"
             target = names.get(str(args.get("session") or ""))
             title = str(args.get("session") or "")
             its = isinstance(target, Session) and (alone or named(target, title, heard or words))  # the one you named
@@ -704,6 +716,24 @@ class Brain:
                                 else "I was about to send only part of what you said. Send all of it?")
                 else:
                     decision.actions.append(Action("send", target.id, title, text))
+            elif name == "type_text":  # 0.3.0, the radio's type: into its box, for you to send
+                text = str(args.get("text") or "").strip()
+                if not isinstance(target, Session):
+                    said.append("Which session?")
+                elif target.kind == "codex" and not self._codex_typing:
+                    said.append("I can't type into Codex on this system.")
+                elif title.endswith("(closed)"):
+                    said.append(f"{title[:-len(' (closed)')]} is closed. I can open it first.")
+                elif not text:
+                    said.append(f"What should I type into {title}? Say «type into {title}» and the text.")
+                elif not asks("type", words):
+                    said.append(f"Say «type it into {title}» if you want it typed, not sent.")
+                elif not its or not yours(text, words):
+                    decision.confirm = Action("type", target.id, title, text)  # done only on your «yes»
+                    said.append(f"Type that into {title}?" if yours(text, words)
+                                else f"Type into {title}: {_asked(text)}")
+                else:
+                    decision.actions.append(Action("type", target.id, title, text))
             elif name == "show_session":
                 if isinstance(target, Session):
                     decision.actions.append(Action("show", target.id, title, target.kind))
