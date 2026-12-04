@@ -98,6 +98,8 @@ edges; issues welcome.
   that session whole. "Close file access" shuts walkie out of your files at once; only `walkie files on`, typed at
   the keyboard, lets it back in. "Think on Sonnet" (Opus, Haiku, Fable) moves walkie's own brain to that model and
   keeps it for the next start — it works even when the brain doesn't answer.
+- **Remembers, if you want it to.** With `WALKIE_DIARY=1` it keeps a diary on your disk — every exchange, by day, in
+  Markdown (Obsidian opens the folder as it is) — and "what did I say yesterday about the API?" reads it back.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
@@ -292,6 +294,7 @@ Everything is in `~/.walkie/config.env` — [the annotated example](walkie/confi
 | `WALKIE_NAME` | `Jarvis` | what it calls itself |
 | `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto |
 | `WALKIE_WAKE_MODEL` / `_THRESHOLD` | `hey_jarvis_v0.1` / `0.5` | your own openWakeWord model; lower hears you more easily |
+| `WALKIE_DIARY` | off | `1`: every exchange kept in `~/.walkie/diary`, a Markdown file a day; "what did I say yesterday…?" reads it |
 | `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name; "think on Sonnet" overrides it until you change it |
 | `WALKIE_CLAUDE` | found by itself | the `claude` walkie runs |
 | `WALKIE_TTS_MODEL` | `eleven_v4_turbo` | with v4 the answer is said while it's written; with other models, once it's written |
@@ -344,6 +347,9 @@ What leaves your machine:
 - **To Anthropic, through Claude Code, when you ask to search the web:** your query, in your own words (a query that
   isn't yours is not sent) — searched by a Claude Code of its own with WebSearch alone, without your CLAUDE.md and
   memory.
+- **To Anthropic, through Claude Code, when you ask what you said before** (the diary, `WALKIE_DIARY=1`): the
+  exchanges of your diary that match your question, at most 3,000 characters, to the brain. The diary itself stays on
+  your disk, with no key or mail address in it.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
   question and your own words, the digest, and the files and transcripts the senior reads.
 - **Nothing else.** The wake word, the token and the senior's notes stay on your disk.

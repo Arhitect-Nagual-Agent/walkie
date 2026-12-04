@@ -158,6 +158,7 @@ The checks held in code (`brain.Brain._decision`), keyword-based and failing clo
 | `save_all` | "save / сохрани…" | refused |
 | `open_file` | "open / show / открой…" and the file's name made of your words | refused; the path is walkie's own — found in the live sessions' folders (`walkie/lookup.py`: four levels down, no hidden folders, dependencies or builds), never a model's; two files of that name: "Which one?" |
 | `open_senior_note` | "open" and "senior" | refused |
+| `recall` | nothing — your own past words, on your disk (`walkie.diary`, `WALKIE_DIARY=1`): the best match and the newest first, a day you name («yesterday», «вчера») or the last seven | it comes back as data; with no diary the model is told it is off |
 | `web_search` | every word of the query yours (`yours`): it leaves for the web | not searched — the model is told so; a session's text can't send its words out this way |
 | `vscode_problems`, `vscode_git`, `read_senior`, `disk_space`, `find_files`, `list_folder`, `read_file` | nothing — they only read (files: names, sizes, dates — in the sessions' folders, Downloads, Desktop, Documents; never what is inside; `read_file`: one text file, found by walkie, read by `walkie.reader` — a `claude -p` of its own on Haiku, Read and Grep, the file's folder only, the senior's denylist, `--safe-mode` where listed, nothing kept; never a key file — the brain gets its short answer; nothing while file access is closed) | their text comes back as data, like a session's last messages, and the model answers it |
 

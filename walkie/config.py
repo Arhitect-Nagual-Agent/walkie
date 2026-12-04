@@ -105,6 +105,7 @@ class Config:
     open_line_s: float = 12.0  # after an answer, go on without the wake word for this long
     ack: str = "Yes?"  # said when you pause after the wake word
     filler: str = "One sec."  # said when the brain takes long
+    diary: bool = False  # every exchange kept in ~/.walkie/diary, by day (0.3.0): what you say stays on your disk
     retired: tuple[str, ...] = ()  # the settings of walkie 0.1's brains still set in your file (RETIRED)
 
     @staticmethod
@@ -141,6 +142,7 @@ class Config:
             watch=tuple(w.strip().lower() for w in get("WALKIE_WATCH", "claude,codex").split(",") if w.strip()),
             codex_typing=_flag("WALKIE_CODEX_TYPING", get("WALKIE_CODEX_TYPING"), False),
             barge_in=_flag("WALKIE_BARGE_IN", get("WALKIE_BARGE_IN"), True),
+            diary=_flag("WALKIE_DIARY", get("WALKIE_DIARY"), False),
             open_line_s=_number("WALKIE_OPEN_LINE_S", get("WALKIE_OPEN_LINE_S", "12")),
             ack=get("WALKIE_ACK", "Yes?"),
             filler=get("WALKIE_FILLER", "One sec."),

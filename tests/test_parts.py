@@ -595,19 +595,27 @@ def test_the_brains_model_chosen_by_voice_is_kept_until_the_setting_changes(tmp_
     assert chosen_brain(tmp_path, "opus") == "opus"
 
 
-def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it(tmp_path, monkeypatch, capsys):
+def built(monkeypatch, environ: dict):
+    """walkie wired as `walkie run` wires it — with no microphone, port or voice: only how its parts are joined."""
     import types
 
+    import walkie.__main__ as cli
+
+    part = lambda *a, **k: types.SimpleNamespace(asks={}, sessions=list, tags=False, stream=None)  # noqa: E731
+    for name in ("walkie.audio.Mic", "walkie.audio.Speaker", "walkie.wake.WakeWord", "walkie.link.Link",
+                 "walkie.tts.make_voice"):
+        monkeypatch.setattr(name, part)
+    radio, _ = cli.build(Config.load(environ))
+    return radio
+
+
+def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it(tmp_path, monkeypatch, capsys):
     import walkie.__main__ as cli
     from walkie.config import choose_brain
 
     home = tmp_path / "w"
     choose_brain(home, "sonnet", "opus")
-    part = lambda *a, **k: types.SimpleNamespace(asks={}, sessions=list, tags=False, stream=None)  # noqa: E731
-    for name in ("walkie.audio.Mic", "walkie.audio.Speaker", "walkie.wake.WakeWord", "walkie.link.Link",
-                 "walkie.tts.make_voice"):
-        monkeypatch.setattr(name, part)  # no microphone, port or voice here: only how the brain is wired
-    radio, _ = cli.build(Config.load({"WALKIE_HOME": str(home)}))
+    radio = built(monkeypatch, {"WALKIE_HOME": str(home)})
     live = radio.brain._model
     assert live.name == "claude-sonnet" and radio.brain._usual == "opus"
     radio.brain._keep("haiku")  # what «think on Haiku» keeps: over the setting of now
@@ -615,3 +623,21 @@ def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it
     monkeypatch.setenv("WALKIE_HOME", str(home))
     fake_claude(monkeypatch, tmp_path)
     assert "walkie's brain is haiku" in doctor_rows(cli.main, capsys)["Claude subscription"]["detail"]
+
+
+# --- 0.3.0, batch 4: the diary — off unless you turn it on (WALKIE_DIARY=1) ---
+
+def test_walkie_keeps_a_diary_only_when_you_turn_it_on_and_doctor_says_which(tmp_path, monkeypatch, capsys):
+    import walkie.__main__ as cli
+
+    assert Config.load({"WALKIE_HOME": str(tmp_path)}).diary is False
+    assert built(monkeypatch, {"WALKIE_HOME": str(tmp_path)}).brain._diary is None
+    diary = built(monkeypatch, {"WALKIE_HOME": str(tmp_path), "WALKIE_DIARY": "1", "WALKIE_NAME": "Friday"}).brain._diary
+    assert diary.folder == tmp_path / "diary" and diary._name == "Friday"
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path))
+    fake_claude(monkeypatch, tmp_path)
+    row = doctor_rows(cli.main, capsys)["Diary"]
+    assert row["optional"] and not row["ok"] and "WALKIE_DIARY=1" in row["detail"]
+    monkeypatch.setenv("WALKIE_DIARY", "1")
+    row = doctor_rows(cli.main, capsys)["Diary"]
+    assert row["ok"] and str(tmp_path / "diary") in row["detail"]

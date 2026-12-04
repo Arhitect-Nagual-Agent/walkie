@@ -87,6 +87,7 @@ def build(config: Config):
     from walkie.audio import Mic, Speaker
     from walkie.brain import Brain, for_speech, load_prompt
     from walkie.claude_live import LiveClaude
+    from walkie.diary import Diary
     from walkie.hands import Hands
     from walkie.keyboard import make_keyboard
     from walkie.link import Link
@@ -113,7 +114,8 @@ def build(config: Config):
     lookup = Lookup(link, config.home / "notes", config.home, Reader(config.home / "reader", config.claude_exe),
                     WebSearch(config.home / "web", config.claude_exe))
     brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None, lookup=lookup,
-                  usual=config.brain_model, keep=partial(choose_brain, config.home, configured=config.brain_model))
+                  usual=config.brain_model, keep=partial(choose_brain, config.home, configured=config.brain_model),
+                  diary=Diary(config.home / "diary", config.name) if config.diary else None)
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
@@ -287,6 +289,8 @@ def doctor(config: Config, args) -> int:
                                            None: "VS Code's `code` command not found"}[bridge], optional=True)
     check("Codex", config.codex_home.is_dir(), str(config.codex_home) if config.codex_home.is_dir() else "not used",
           optional=True)
+    check("Diary", config.diary, str(config.home / "diary") if config.diary else "off — WALKIE_DIARY=1 keeps your "
+                                                                                 "conversations, by day", optional=True)
     with socket.socket() as probe:
         free = probe.connect_ex(("127.0.0.1", config.port)) != 0
     check(f"Port {config.port}", free, "free" if free else "taken — is walkie already running?")
