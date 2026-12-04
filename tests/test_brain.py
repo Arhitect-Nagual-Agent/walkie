@@ -449,3 +449,36 @@ def test_the_prompt_says_how_to_answer_and_every_tool_with_its_fields(tmp_path: 
     for tool in tools(["Docs"]):
         fields = ", ".join(tool.parameters.get("properties") or {})
         assert (f"{tool.name}({fields})" if fields else tool.name) in prompt
+
+
+# 0.3.0 — every slash command the radio gives the voice (the owner, 04.12: «walkie must do all my radio does»):
+# each runs on its own words, never on a lookalike
+RADIO_COMMANDS = [("recap", "give me a recap of the backend"), ("usage", "show the usage of the backend"),
+                  ("fast", "turn on fast mode in the backend"), ("focus", "put the backend in focus mode"),
+                  ("code-review", "run a code review on the backend"), ("simplify", "simplify the backend code"),
+                  ("security-review", "run a security review on the backend"), ("verify", "verify the backend"),
+                  ("init", "init the backend project"), ("copy", "copy the backend's last answer"),
+                  ("reload-plugins", "reload the plugins in the backend")]
+
+
+@pytest.mark.parametrize("command, words", [c for c in RADIO_COMMANDS if c[0] != "init"])
+def test_every_command_of_the_radio_runs_on_its_own_words(command, words):
+    b, _ = brain(calls(("slash_command", {"session": "Backend API", "command": command, "args": ""})))
+    assert [(a.kind, a.text) for a in b.decide(words, view()).actions] == [("command", command)]
+
+
+def test_init_writes_the_projects_claude_md_so_it_asks_first():
+    b, _ = brain(calls(("slash_command", {"session": "Backend API", "command": "init", "args": ""})))
+    decision = b.decide("init the backend project", view())
+    assert decision.actions == [] and decision.confirm.kind == "command" and decision.confirm.text == "init"
+
+
+def test_a_security_review_needs_those_words_not_just_security():
+    b, _ = brain(calls(("slash_command", {"session": "Backend API", "command": "security-review", "args": ""})))
+    assert b.decide("fix the security bug in the backend", view()).actions == []
+
+
+@pytest.mark.parametrize("command", [c for c, _ in RADIO_COMMANDS])
+def test_a_radio_command_never_runs_on_words_that_do_not_ask_for_it(command):
+    b, _ = brain(calls(("slash_command", {"session": "Backend API", "command": command, "args": ""})))
+    assert b.decide("keep going with the backend", view()).actions == []

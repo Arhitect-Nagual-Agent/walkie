@@ -55,7 +55,11 @@ CUT_SHORT = "(the user cut your answer short: they did not hear the rest of it)"
 CUT_UNHEARD = "(the user cut in before hearing any of your answer)"
 SPOKEN_CHARS = 400
 READ_CHARS = 12_000
-COMMANDS = ("compact", "clear", "model", "effort", "goal", "plan", "review", "status", "btw", "rename", "context")
+# Claude Code's own commands that are safe to say aloud — every one the author's radio gives its voice (0.3.0). Not:
+# ultrareview (billed), config, mcp, doctor, login/logout, subtask and fork (agents), cd and add-dir (where it may reach)
+COMMANDS = ("compact", "clear", "model", "effort", "goal", "plan", "review", "status", "btw", "rename", "context",
+            "recap", "usage", "fast", "focus", "code-review", "simplify", "security-review", "verify", "init", "copy",
+            "reload-plugins")
 ASKS = {
     "send": re.compile(
         r"\b(send|tell|ask|forward|pass (?:it |this |that )?on|let (?:him|her|it|them)|have (?:him|her|it|them)|"
@@ -96,8 +100,20 @@ COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
     "btw": r"\b(btw|by the way|кстати)\b",
     "rename": r"\b(rename|переименуй\w*)\b",
     "context": r"\b(context|контекст\w*)\b",
+    "recap": r"\b(recap|sum(?:s|med|ming)? up|summar\w*|перескаж\w*|пересказ\w*|подытож\w*)\b",
+    "usage": r"\b(usage|расход\w*)\b",
+    "fast": r"\b(fast mode|быстр\w* режим\w*)\b",
+    "focus": r"\b(focus mode|focus|фокус\w*)\b",
+    "code-review": r"\b(code[- ]?review|код[- ]?ревью)\b",
+    "simplify": r"\b(simplif\w*|упрост\w*)\b",
+    "security-review": r"\b(security[- ]?(?:review|check|audit)|провер\w* безопасност\w*|аудит\w* безопасност\w*)\b",
+    "verify": r"\b(verif\w*|провер\w*)\b",
+    "init": r"\b(init|initiali[sz]e|claude\.md|описани\w* проект\w*)\b",
+    "copy": r"\b(copy|скопируй\w*|копируй\w*)\b",
+    "reload-plugins": r"\b(reload|перезагрузи\w*|подхвати\w*)\b.*\b(plugins?|плагин\w*)\b",
 }.items()}
-CONFIRMED_COMMANDS = {"clear", "goal"}  # wipes a conversation; sets a session working on its own: always asked first
+# wipes a conversation; sets a session working on its own; writes the project's CLAUDE.md: always asked first
+CONFIRMED_COMMANDS = {"clear", "goal", "init"}
 WORD = re.compile(r"\w{3,}")
 TOKEN = re.compile(r"\w+")
 # the small words a model joins your words with: not words of its own. No «no», «not», «не», «нет» among them
@@ -369,7 +385,12 @@ def tools(names: list[str]) -> list[Tool]:
              obj(session=session)),
         Tool("stop_session", "Stop a session's running turn.", obj(session=session)),
         Tool("new_session", "Start a new Claude Code session with this task, verbatim.", obj(text=text)),
-        Tool("slash_command", "Run one of Claude Code's own commands in a session.",
+        Tool("slash_command", "Run one of Claude Code's own commands in a session: goal — set its goal, compact, clear "
+                              "(only when asked to clear), model / effort — its model or thinking, plan — plan mode, "
+                              "review / code-review / security-review / simplify / verify — checks of the code, "
+                              "status, btw — a side question that does not stop its work (the question in args), "
+                              "rename, context, recap — a recap, usage, fast — fast mode, focus — focus mode, init — "
+                              "describe the project, copy — its last answer to the clipboard, reload-plugins.",
              obj(session=session, command={"type": "string", "enum": list(COMMANDS)},
                  args={"type": "string", "description": "Its arguments, or empty."})),
         Tool("ask_senior", "Hand a question that takes real thought to the senior session.", obj(question=text)),
