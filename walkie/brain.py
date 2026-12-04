@@ -114,6 +114,25 @@ COMMANDS_ASKED = {name: re.compile(pattern, re.I) for name, pattern in {
 }.items()}
 # wipes a conversation; sets a session working on its own; writes the project's CLAUDE.md: always asked first
 CONFIRMED_COMMANDS = {"clear", "goal", "init"}
+# A session's model and thinking, as the radio sets them in one phrase (0.3.0): each only when your own words name it
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODEL_SAID = {"opus": r"\b(opus|опус\w*)\b", "sonnet": r"\b(sonnet|соннет\w*|сонет\w*)\b",
+              "haiku": r"\b(haiku|хайку)\b", "fable": r"\b(fable|фейбл\w*)\b"}
+EFFORT_SAID = {"low": r"\b(low|низк\w*)\b", "medium": r"\b(medium|средн\w*)\b", "high": r"\b(high|высок\w*)\b",
+               "xhigh": r"\b(xhigh|extra[- ]high|очень высок\w*)\b", "max": r"\b(max|maximum|максим\w*)\b"}
+THINKING = re.compile(r"\b(effort|thinking|think|reasoning|мышлени\w*|усили\w*|дума\w*)\b", re.I)
+
+
+def named_model(model: str, words: str) -> str:
+    """``model`` when your words name it; a model the brain made up is dropped."""
+    pattern = MODEL_SAID.get(model.strip().lower())
+    return model.strip().lower() if pattern and re.search(pattern, words, re.I) else ""
+
+
+def named_effort(effort: str, words: str) -> str:
+    """``effort`` when your words name it as thinking — «high effort», «высокое мышление»; «the high CPU bug» is not."""
+    pattern = EFFORT_SAID.get(effort.strip().lower())
+    return effort.strip().lower() if pattern and THINKING.search(words) and re.search(pattern, words, re.I) else ""
 WORD = re.compile(r"\w{3,}")
 TOKEN = re.compile(r"\w+")
 # the small words a model joins your words with: not words of its own. No «no», «not», «не», «нет» among them
@@ -159,6 +178,8 @@ class Action:
     name: str = ""  # its name as said
     text: str = ""  # the task, the question, or the command's name
     args: str = ""
+    model: str = ""  # a new session's model and thinking, when the user named them (0.3.0)
+    effort: str = ""
 
 
 @dataclass
@@ -373,6 +394,8 @@ def tools(names: list[str]) -> list[Tool]:
 
     session = {"type": "string", "enum": [*names, NONE], "description": "The session's exact name from the digest."}
     text = {"type": "string"}
+    model = {"type": "string", "description": "The Claude model the user named (opus, sonnet, haiku, fable), or empty."}
+    effort = {"type": "string", "enum": ["", *EFFORTS], "description": "The thinking the user named, or empty."}
     return [
         Tool("reply", "Say this to the user out loud. Empty text: stay silent.", obj(text=text)),
         Tool("send_task", "Pass the user's words on to a session as a prompt, verbatim.",
@@ -384,7 +407,10 @@ def tools(names: list[str]) -> list[Tool]:
         Tool("show_and_read", "Only when the user asks both to show a session and to tell what is in it.",
              obj(session=session)),
         Tool("stop_session", "Stop a session's running turn.", obj(session=session)),
-        Tool("new_session", "Start a new Claude Code session with this task, verbatim.", obj(text=text)),
+        Tool("new_session", "Start a new Claude Code session with this task, verbatim — on the model and the thinking "
+                            "the user names, if any.", obj(text=text, model=model, effort=effort)),
+        Tool("set_model", "Set a session's model and/or its thinking in one go, as the user names them.",
+             obj(session=session, model=model, effort=effort)),
         Tool("slash_command", "Run one of Claude Code's own commands in a session: goal — set its goal, compact, clear "
                               "(only when asked to clear), model / effort — its model or thinking, plan — plan mode, "
                               "review / code-review / security-review / simplify / verify — checks of the code, "
@@ -586,13 +612,27 @@ class Brain:
                     decision.actions.append(Action("command", target.id, title, command, given))
             elif name == "new_session":
                 text = str(args.get("text") or "").strip()
+                model = named_model(str(args.get("model") or ""), words)
+                effort = named_effort(str(args.get("effort") or ""), words)
                 if not asks("new", words):
                     said.append("Say «start a new session» if you want one.")
                 elif text and not yours(text, words):
-                    decision.confirm = Action("new", text=text)
+                    decision.confirm = Action("new", text=text, model=model, effort=effort)
                     said.append(f"Start a new session with {_asked(text)}")
                 else:
-                    decision.actions.append(Action("new", text=text))
+                    decision.actions.append(Action("new", text=text, model=model, effort=effort))
+            elif name == "set_model":
+                model = named_model(str(args.get("model") or ""), words)
+                effort = named_effort(str(args.get("effort") or ""), words)
+                if not isinstance(target, Session) or target.kind != "claude":
+                    said.append("Which Claude Code session?")
+                elif not (model or effort):
+                    said.append(f"Say the model or the thinking by name if you want {title} changed.")
+                elif not its:  # «put the backend on Sonnet», and the model picked another one
+                    said.append(f"Which session — say its name to put it on {model or effort}.")
+                else:
+                    decision.actions += [Action("command", target.id, title, kind, value)
+                                         for kind, value in (("model", model), ("effort", effort)) if value]
             elif name == "ask_senior":
                 question = str(args.get("question") or words).strip()
                 if asks("senior", words) and yours(question, words):  # your question, not one a text talked it into

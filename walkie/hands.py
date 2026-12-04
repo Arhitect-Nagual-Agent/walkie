@@ -65,7 +65,7 @@ class Hands:
                 return (f"{called_name(action.name)} is busy — /{action.text} runs when its turn is over."
                         if detail == "queued" else f"Ran /{action.text} in {called_name(action.name)}.")
             if action.kind == "new":
-                return self.new(action.text, sessions)
+                return self.new(action.text, sessions, model=action.model, effort=action.effort)
         except Exception:  # noqa: BLE001 - one broken action must not take the radio down; it is said
             log.exception("the action %s failed", action.kind)
             return f"That didn't work: {action.kind} {action.name} failed."
@@ -100,22 +100,31 @@ class Hands:
         done, detail, _ = self._link.bridge("claude_open", {"session": action.session})
         return "" if done else _bridge_why(detail)
 
-    def new(self, text: str, sessions: list[Session] = ()) -> str:
-        """A new Claude Code tab, and the task given to it — only to a session that is new on the link and has no
-        transcript yet: an old tab that merely reconnects in the meantime must not get it."""
+    def new(self, text: str, sessions: list[Session] = (), *, model: str = "", effort: str = "") -> str:
+        """A new Claude Code tab — its model and thinking set first when you named them (the radio's way), then the
+        task given to it — only to a session that is new on the link and has no transcript yet: an old tab that merely
+        reconnects in the meantime must not get it."""
         before = set(self._link.sessions())
         known = {s.id for s in sessions}
         done, detail, _ = self._link.bridge("claude_new")
         if not done:
             return _bridge_why(detail)
-        if not text:
+        if not (text or model or effort):
             return "Opened a new session."
         end = self._clock() + NEW_SESSION_S
         while self._clock() < end:
             fresh = [s for s in self._link.sessions() if s not in before and s not in known]
             if fresh:
+                for kind, value in (("model", model), ("effort", effort)):
+                    if value:
+                        self._link.send(fresh[0], "command", kind, value)
+                on = ", ".join([*([f"on {model.capitalize()}"] if model else []),
+                                *([f"{effort} thinking"] if effort else [])])
+                if not text:
+                    return f"Opened a new session {on}."
                 sent, detail = self._link.send(fresh[0], "task", text)
-                return "Started a new session with that." if sent else _why("the new session", detail)
+                return (f"Started a new session{' ' + on if on else ''}, with that." if on
+                        else "Started a new session with that.") if sent else _why("the new session", detail)
             self._sleep(0.5)
         return "I opened a new tab, but its plugin didn't check in, so the task wasn't sent."
 

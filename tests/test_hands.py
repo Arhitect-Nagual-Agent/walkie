@@ -116,6 +116,15 @@ def test_a_new_session_gets_its_task_once_its_plugin_checks_in():
     assert said == "Started a new session with that." and link.sent == [("new-1", "task", "scaffold the CLI", "")]
 
 
+def test_a_new_session_gets_the_model_and_the_thinking_first_then_its_task():
+    # 0.3.0, the radio's way: /model and /effort in the new session first, then the task
+    link = FakeLink()
+    said = hands(link).do(Action("new", text="scaffold the CLI", model="sonnet", effort="high"), [])
+    assert link.sent == [("new-1", "command", "model", "sonnet"), ("new-1", "command", "effort", "high"),
+                         ("new-1", "task", "scaffold the CLI", "")]
+    assert said == "Started a new session on Sonnet, high thinking, with that."
+
+
 def test_a_session_that_merely_reconnects_is_not_taken_for_the_new_one():
     class Reconnecting(FakeLink):
         def bridge(self, kind, args=None, timeout=8.0):

@@ -467,6 +467,32 @@ def test_every_command_of_the_radio_runs_on_its_own_words(command, words):
     assert [(a.kind, a.text) for a in b.decide(words, view()).actions] == [("command", command)]
 
 
+def test_a_new_session_on_the_model_and_the_thinking_you_name():
+    b, _ = brain(calls(("new_session", {"text": "add tests to the API", "model": "sonnet", "effort": "high"})))
+    action = b.decide("start a new session on sonnet with high effort: add tests to the API", view()).actions[0]
+    assert (action.kind, action.text, action.model, action.effort) == ("new", "add tests to the API", "sonnet", "high")
+    b, _ = brain(calls(("new_session", {"text": "добавь тесты в API", "model": "opus", "effort": "max"})))
+    action = b.decide("запусти новую сессию на опусе с максимальным мышлением: добавь тесты в API", view()).actions[0]
+    assert (action.model, action.effort) == ("opus", "max")
+
+
+def test_a_model_or_a_thinking_you_did_not_name_is_dropped():
+    b, _ = brain(calls(("new_session", {"text": "add tests to the API", "model": "opus", "effort": "max"})))
+    action = b.decide("start a new session: add tests to the API", view()).actions[0]
+    assert (action.kind, action.model, action.effort) == ("new", "", "")
+    b, _ = brain(calls(("new_session", {"text": "fix the high CPU bug", "model": "", "effort": "high"})))
+    action = b.decide("start a new session: fix the high CPU bug", view()).actions[0]
+    assert action.effort == ""  # «high» about the bug, not about thinking
+
+
+def test_one_phrase_sets_a_sessions_model_and_thinking():
+    b, _ = brain(calls(("set_model", {"session": "Backend API", "model": "sonnet", "effort": "high"})))
+    actions = b.decide("put the backend on sonnet with high thinking", view()).actions
+    assert [(a.kind, a.text, a.args) for a in actions] == [("command", "model", "sonnet"), ("command", "effort", "high")]
+    b, _ = brain(calls(("set_model", {"session": "Backend API", "model": "opus", "effort": ""})))
+    assert b.decide("how is the backend doing", view()).actions == []
+
+
 def test_init_writes_the_projects_claude_md_so_it_asks_first():
     b, _ = brain(calls(("slash_command", {"session": "Backend API", "command": "init", "args": ""})))
     decision = b.decide("init the backend project", view())
