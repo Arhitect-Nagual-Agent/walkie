@@ -32,10 +32,18 @@ class FakeMic:
     def __init__(self, *frames):
         self.frames = list(frames)
         self.lock = threading.Lock()
+        self.replies = []  # (when, frames): your answers, heard once walkie has said its words
 
     def feed(self, *frames):
         with self.lock:
             self.frames.extend(frames)
+
+    def reply(self, when, *frames):
+        """Your answer to walkie, as in life after its words, not over them: heard from the first time the radio
+        clears its mic with ``when()`` true. Queued up front, an answer reached the radio's check for a voice over its
+        own while walkie still spoke, whenever its voice's thread was slow to end — and was lost there (CI, ubuntu +
+        Python 3.10, 04.12, twice: the dictated text never went)."""
+        self.replies.append((when, frames))
 
     def read(self, timeout=1.0):
         with self.lock:
@@ -45,7 +53,10 @@ class FakeMic:
         return None
 
     def drain(self):
-        pass
+        with self.lock:
+            for reply in [r for r in self.replies if r[0]()]:
+                self.replies.remove(reply)
+                self.frames.extend(reply[1])
 
     def start(self):
         pass
@@ -117,8 +128,13 @@ class FakeSpeaker:
         self.slow, self.cuts, self.chunks, self.played_s = slow, 0, 0, 0.0
         self._played_s, self._during = played_s, during
         self._cut = threading.Event()
+        self.player = None  # the thread that plays the last phrase
+
+    def playing(self):
+        return self.player is not None and self.player.is_alive()
 
     def play(self, chunks):
+        self.player = threading.current_thread()
         self._cut.clear()
         self.played_s = 0.0
         for _ in chunks:
@@ -259,7 +275,8 @@ def quick(monkeypatch):
     monkeypatch.setattr(radio_module, "ACK_S", 0.15)
     monkeypatch.setattr(radio_module, "FIRST_WAIT_S", 0.4)
     monkeypatch.setattr(radio_module, "NEWS_LINE_S", 0.2)
-    monkeypatch.setattr(radio_module, "FILLER_S", 0.2)
+    # FILLER_S stays as it is: at 0.2 s, a runner slow to start the brain's thread put «One sec.» into any test — and
+    # while it was said, the mic was read and the next phrase lost; no test here has a slow brain
     monkeypatch.setattr(radio_module, "MAX_PHRASE_S", 0.5)
     monkeypatch.setattr(radio_module, "RESULT_WAIT_S", 0.2)
     monkeypatch.setattr(radio_module, "NO_WORDS_S", 0.3)
@@ -270,6 +287,11 @@ def make(mic, phrases, *decisions, sessions=(), events=(), speaker=None, hands=N
                  voice=FakeVoice(), brain=FakeBrain(*decisions), watchers=FakeWatchers(sessions, events),
                  link=FakeLink(), hands=hands or FakeHands())
     return Radio(**parts, open_line_s=0.3), parts
+
+
+def after_saying(parts, phrase, times=1):
+    """For ``FakeMic.reply``: walkie has said ``phrase`` (``times`` times), and its voice is done."""
+    return lambda: parts["voice"].said.count(phrase) >= times and not parts["speaker"].playing()
 
 
 # --- a text that went a moment ago is not sent or asked about again (the radio walkie grew from, 30.11) ----------------
@@ -345,9 +367,10 @@ def test_a_pause_after_the_wake_word_gets_yes():
 
 def test_yes_to_send_that_is_done_without_the_model():
     pending = Action("send", "b1", "Backend", "does it have tests")
-    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    mic = FakeMic(wake_frame(), voice(), voice())
     radio, parts = make(mic, ["does the backend have tests", "yes"],
                         Decision(say="Send that to Backend?", confirm=pending))
+    mic.reply(after_saying(parts, "Send that to Backend?"), silence(), voice(), voice())
     radio.step()
     assert len(parts["brain"].heard) == 1  # the «yes» never reached the model
     assert parts["hands"].done == [pending]
@@ -356,9 +379,10 @@ def test_yes_to_send_that_is_done_without_the_model():
 
 def test_a_dictated_text_goes_to_the_session_verbatim():
     waiting = Action("send", "d1", "Docs")
-    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    mic = FakeMic(wake_frame(), voice(), voice())
     radio, parts = make(mic, ["send something to docs", "push it to main, ты понял"],
                         Decision(say="What should I tell Docs?", dictate=waiting))
+    mic.reply(after_saying(parts, "What should I tell Docs?"), silence(), voice(), voice())
     radio.step()
     assert [a.text for a in parts["hands"].done] == ["push it to main, ты понял"]
 
@@ -559,24 +583,30 @@ def test_a_dictation_that_dies_with_its_conversation():
 ])
 def test_yes_must_be_the_whole_answer(answer, sent):
     pending = Action("send", "b1", "Backend", "add tests")
-    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    mic = FakeMic(wake_frame(), voice(), voice())
     radio, parts = make(mic, ["add tests to backend maybe", answer],
                         Decision(say="Send that to Backend?", confirm=pending), Decision(say="Okay."))
+    mic.reply(after_saying(parts, "Send that to Backend?"), silence(), voice(), voice())
     radio.step()
+    assert len(parts["brain"].heard) == (1 if sent else 2)  # your answer was heard, whatever it said
     assert (parts["hands"].done == [pending]) is sent
 
 
 def test_noise_without_words_closes_the_line_quietly():
-    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    mic = FakeMic(wake_frame(), voice(), voice())
     radio, parts = make(mic, ["how's it going", None], Decision(say="All quiet."))
+    mic.reply(after_saying(parts, "All quiet."), silence(), voice(), voice())
     started = time.monotonic()
     radio.step()
     assert parts["voice"].said == ["All quiet."] and time.monotonic() - started < 3
+    assert not mic.frames and not mic.replies  # the noise was heard — and let go
 
 
 def test_two_failed_recognitions_end_the_talk():
-    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice(), silence(), voice(), voice())
+    mic = FakeMic(wake_frame(), voice(), voice())
     radio, parts = make(mic, [False, False, "never reached"], Decision(say="should not be reached"))
+    mic.reply(after_saying(parts, radio_module.DEAF), silence(), voice(), voice())
+    mic.reply(after_saying(parts, radio_module.DEAF, times=2), silence(), voice(), voice())
     radio.step()
     assert parts["voice"].said == [radio_module.DEAF, radio_module.DEAF] and parts["brain"].heard == []
 
@@ -696,9 +726,10 @@ def test_a_permission_told_while_the_sessions_were_read_is_still_said():
 
 def test_a_confirmed_question_goes_to_the_senior():
     pending = Action("senior", text="compare the sessions")
-    mic = FakeMic(wake_frame(), voice(), voice(), silence(), voice(), voice())
+    mic = FakeMic(wake_frame(), voice(), voice())
     radio, parts = make(mic, ["compare what the sessions did", "yes"],
                         Decision(say="Ask the senior?", confirm=pending))
+    mic.reply(after_saying(parts, "Ask the senior?"), silence(), voice(), voice())
     radio.senior = FakeSenior()
     radio.step()
     assert radio.senior.asked == ["compare the sessions"]
