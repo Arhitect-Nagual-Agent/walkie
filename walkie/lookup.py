@@ -31,10 +31,11 @@ FILES_TOLD, LISTED = 15, 30
 
 
 class Lookup:
-    def __init__(self, link, notes: Path, home: Path) -> None:
+    def __init__(self, link, notes: Path, home: Path, reader=None) -> None:
         """``link`` — walkie's link (its ``bridge``); ``notes`` — the folder the senior writes its notes in; ``home``
-        — walkie's own folder, where «close file access» leaves its flag (0.3.0, the radio's files_off)."""
-        self._link, self._notes = link, Path(notes)
+        — walkie's own folder, where «close file access» leaves its flag (0.3.0, the radio's files_off); ``reader`` —
+        what reads what is inside a file (walkie.reader)."""
+        self._link, self._notes, self._reader = link, Path(notes), reader
         self._flag = Path(home) / FILES_OFF
 
     def files_open(self) -> bool:
@@ -161,6 +162,30 @@ class Lookup:
         lines += [f"- {d.name}/" for d in dirs[:LISTED]]
         lines += [f"- {f.name} — {_size(f.stat().st_size)}" for f in files[:LISTED]]
         return "\n".join(lines)
+
+    def read_file(self, name: str, question: str, folders: Iterable[Path]) -> str:
+        """The answer to ``question`` from the one file named ``name`` where walkie may look (0.3.0, the radio's
+        read_file) — read by walkie.reader, a Claude Code of its own; the brain gets this answer and nothing else."""
+        if not self.files_open():
+            return FILES_CLOSED
+        if self._reader is None:
+            return "Files can't be read here."
+        found = self.find(name, self.places(folders))
+        if not found:
+            return f"No file named {name} in your sessions' folders, Downloads, Desktop or Documents."
+        if len(found) > 1:
+            return (f"There are {len(found)} files named {name}: in "
+                    f"{', '.join(dict.fromkeys(str(f.parent) for f in found[:4]))}. Which one?")
+        path = found[0]
+        try:
+            with path.open("rb") as file:
+                head = file.read(4096)
+        except OSError:
+            return f"{path.name} could not be opened."
+        if b"\0" in head:
+            return f"{path.name} is not a text file: I read only text."
+        answer = self._reader.ask(path, question or "What is in it?")
+        return f"From {path.name}: {answer}" if answer else f"{path.name} could not be read just now."
 
     def places(self, folders: Iterable[Path]) -> list[Path]:
         """Where walkie may look into your files: the live sessions' folders, your Downloads, Desktop and Documents."""

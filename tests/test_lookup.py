@@ -171,3 +171,38 @@ def test_with_file_access_off_nothing_is_found_or_listed(tmp_path, monkeypatch):
     lookup.close_files()
     assert lookup.find_files("invoice", [api]) == lookup.list_folder("Downloads", [api]) == \
         "File access is off — only the keyboard turns it on: walkie files on."
+
+
+# --- 0.3.0, batch 4: «what's the total in report.md?» — read by a Claude Code of its own (walkie.reader) ---
+
+class FakeReader:
+    def __init__(self, answer="The total is 25,107 dollars."):
+        self.answer, self.asked = answer, []
+
+    def ask(self, path, question):
+        self.asked.append((path, question))
+        return self.answer
+
+
+def test_a_file_is_read_by_the_reader_and_only_its_answer_comes_back(tmp_path, monkeypatch):
+    _, api = home_with_files(tmp_path, monkeypatch)
+    (api / "report.md").write_text("Total: $25,107", encoding="utf-8")
+    reader = FakeReader()
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path, reader=reader)
+    assert lookup.read_file("report.md", "what is the total?", [api]) == "From report.md: The total is 25,107 dollars."
+    assert reader.asked == [(api / "report.md", "what is the total?")]
+
+
+def test_a_file_that_is_not_text_two_alike_none_or_access_off_is_not_read(tmp_path, monkeypatch):
+    downloads, api = home_with_files(tmp_path, monkeypatch)
+    (downloads / "data.bin").write_bytes(b"\x00\x01binary")
+    (api / "notes.txt").write_text("a", encoding="utf-8")
+    (downloads / "notes.txt").write_text("b", encoding="utf-8")
+    reader = FakeReader()
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path, reader=reader)
+    assert lookup.read_file("data.bin", "?", [api]) == "data.bin is not a text file: I read only text."
+    assert lookup.read_file("notes.txt", "?", [api]).startswith("There are 2 files named notes.txt")
+    assert lookup.read_file("nothing.md", "?", [api]).startswith("No file named nothing.md")
+    lookup.close_files()
+    assert lookup.read_file("report.md", "?", [api]) == "File access is off — only the keyboard turns it on: walkie files on."
+    assert reader.asked == []  # nothing was read for any of them

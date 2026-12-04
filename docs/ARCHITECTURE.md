@@ -153,7 +153,7 @@ The checks held in code (`brain.Brain._decision`), keyword-based and failing clo
 | `save_all` | "save / сохрани…" | refused |
 | `open_file` | "open / show / открой…" and the file's name made of your words | refused; the path is walkie's own — found in the live sessions' folders (`walkie/lookup.py`: four levels down, no hidden folders, dependencies or builds), never a model's; two files of that name: "Which one?" |
 | `open_senior_note` | "open" and "senior" | refused |
-| `vscode_problems`, `vscode_git`, `read_senior`, `disk_space`, `find_files`, `list_folder` | nothing — they only read (files: names, sizes, dates — in the sessions' folders, Downloads, Desktop, Documents; never what is inside; nothing while file access is closed) | their text comes back as data, like a session's last messages, and the model answers it |
+| `vscode_problems`, `vscode_git`, `read_senior`, `disk_space`, `find_files`, `list_folder`, `read_file` | nothing — they only read (files: names, sizes, dates — in the sessions' folders, Downloads, Desktop, Documents; never what is inside; `read_file`: one text file, found by walkie, read by `walkie.reader` — a `claude -p` of its own on Haiku, Read and Grep, the file's folder only, nothing kept — the brain gets its short answer; nothing while file access is closed) | their text comes back as data, like a session's last messages, and the model answers it |
 
 A dot inside a word — "app.py", "api.md" — ends no sentence for these checks: "is app.py open?" asks about it.
 

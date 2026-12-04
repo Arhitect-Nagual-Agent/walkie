@@ -81,7 +81,8 @@ edges; issues welcome.
 - **Tells you what VS Code knows.** "Any errors?" — what's in Problems, the worst files first; "what's not
   committed?" — each repository's branch, changes, ahead and behind; "how much room is left?" — each disk's free
   space (sizes only: nothing in a file is read); "find my invoice files", "what's in Downloads?" — names, sizes and
-  dates from your sessions' folders, Downloads, Desktop and Documents, never what is inside a file.
+  dates from your sessions' folders, Downloads, Desktop and Documents; "what's the total in report.md?" — the file is
+  read by a reader of its own (Haiku on your plan, the file's folder only), and the brain hears only its short answer.
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
 - **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
   thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
@@ -334,6 +335,8 @@ What leaves your machine:
   folders, Downloads, Desktop and Documents — never what is inside them; «close file access» stops that). It runs as your own Claude Code session would — your account, your
   plan — but with no tools, none of your MCP servers, settings, hooks or plugins, without your CLAUDE.md and memory
   (where your Claude Code has `--safe-mode`), and it isn't saved as a session.
+- **To Anthropic, through Claude Code, when you ask what is in a file:** that one file, read by a Claude Code of its
+  own — Haiku, Read and Grep only, the file's folder and no other, nothing kept; the brain gets its short answer.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
   question and your own words, the digest, and the files and transcripts the senior reads.
 - **Nothing else.** The wake word, the token and the senior's notes stay on your disk.

@@ -186,7 +186,8 @@ TAB_KINDS = {"claude": "Claude Code", "codex": "Codex", "file": "file", "diff": 
 TAB_DONE = {"close": "closed", "pin": "pinned", "unpin": "unpinned"}
 # what the brain may read besides a session: its text comes back as data, then it answers (walkie.lookup)
 LOOKS = {"vscode_problems": "VS Code's Problems", "vscode_git": "git in VS Code", "read_senior": "the senior's note",
-         "disk_space": "the disks' free space", "find_files": "files by name", "list_folder": "a folder"}
+         "disk_space": "the disks' free space", "find_files": "files by name", "list_folder": "a folder",
+         "read_file": "a file"}
 
 
 @dataclass(frozen=True)
@@ -468,6 +469,9 @@ def tools(names: list[str], tabs: list[str] = ()) -> list[Tool]:
                            "Documents — then answer.", obj(words={"type": "string", "description": "Words of the name."})),
         Tool("list_folder", "Read what is in a folder — a session's by its name, or Downloads, Desktop, Documents — "
                             "then answer.", obj(folder={"type": "string", "description": "The folder's name as said."})),
+        Tool("read_file", "Ask what is inside a file — it is read by a reader of its own, and its short answer comes "
+                          "back — then answer.", obj(file={"type": "string", "description": "The file's name as said."},
+                                                     question={"type": "string", "description": "What to find in it."})),
         Tool("ask_senior", "Hand a question that takes real thought to the senior session.", obj(question=text)),
         Tool("end_talk", "The user ends the conversation.", none),
     ]
@@ -592,7 +596,9 @@ class Brain:
             reads = {"vscode_problems": self.lookup.problems, "vscode_git": self.lookup.git,
                      "read_senior": self.lookup.senior, "disk_space": self.lookup.disks,
                      "find_files": lambda: self.lookup.find_files(str(args.get("words") or ""), folders),
-                     "list_folder": lambda: self.lookup.list_folder(str(args.get("folder") or ""), folders)}
+                     "list_folder": lambda: self.lookup.list_folder(str(args.get("folder") or ""), folders),
+                     "read_file": lambda: self.lookup.read_file(str(args.get("file") or ""),
+                                                                str(args.get("question") or ""), folders)}
             return reads[name]()
         except Exception:  # noqa: BLE001 - a failed reading is said as one, never the radio's end
             log.exception("reading %s failed", name)
