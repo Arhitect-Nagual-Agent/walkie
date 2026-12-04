@@ -6,6 +6,10 @@
 ![Tested on Windows 11](https://img.shields.io/badge/tested%20on-Windows%2011-0078D4)
 ![macOS and Linux](https://img.shields.io/badge/macOS%20%2F%20Linux-tests%20pass%2C%20not%20yet%20tried%20live-lightgrey)
 
+Watch it run — short real clips, no scripts: [YouTube](https://www.youtube.com/@walkie.heyjarvis) ·
+[TikTok](https://www.tiktok.com/@walkie.heyjarvis) · [Instagram](https://www.instagram.com/walkie.heyjarvis/) ·
+on X: [@NagualBOT](https://x.com/NagualBOT)
+
 **A walkie-talkie for your coding agents in VS Code.** Put on a headset and walk away from the keyboard: walkie tells
 you when a Claude Code or Codex session is done or waiting for you, and puts your answer into that session. Made for
 VS Code with Claude Code in its tabs and Codex in its side bar: walkie shows and opens the tabs and sessions there too
