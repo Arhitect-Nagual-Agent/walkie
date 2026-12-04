@@ -63,7 +63,10 @@ sentence's end, each said whole (an answer is cut near 400); "next" / "даль�
 end of it." The session: the one named (a name two share is asked about), else the one just acted on, else the only
 one that said anything. A longer phrase with walkie's name inside is read for one of these after the name's last call
 ("I was telling Bob about it, Jarvis, are you there?"); anything else after the name ("tell docs that Jarvis says
-thanks") goes to the model as before.
+thanks") goes to the model as before. "Take a note [for name]" / "запоминай текст [для name]" answers "Go ahead." and
+makes the next phrase a dictation: speech-to-text ends it at a pause of 2.5 s, not 0.8 (`DICTATION_SILENCE_S`), and
+walkie closes it at 5 minutes, not 60 s (`MAX_DICTATION_S`); the text then goes into the session whole, as an answer to
+"What should I tell X?" does — and "stop" within a minute stops it. The phrase after it is an ordinary one again.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to

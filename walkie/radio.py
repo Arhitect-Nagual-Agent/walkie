@@ -50,6 +50,8 @@ OPEN_LINE_S = 12.0  # after an answer, you may go on without the wake word for t
 NEWS_LINE_S = 8.0  # …and this long after news
 NO_WORDS_S = 3.0  # the recognition heard no words in this long: it was noise — closed, nothing said
 MAX_PHRASE_S = 60.0
+# «take a note for docs» (0.3.0, the radio's): the next phrase is a dictation — it ends at a pause this long, or here
+DICTATION_SILENCE_S, MAX_DICTATION_S = 2.5, 300.0
 RESULT_WAIT_S = 4.0  # after you stop, the recognition's text comes within this
 FILLER_S = 2.5  # thinking longer than this, walkie says it is on it
 MAX_SAY_S = 120.0  # no phrase plays longer: a stuck audio device must not hang the radio
@@ -97,6 +99,10 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "repeat": r"repeat(?: that| it| please)?|say (?:that |it )?again|what did you (?:just )?say|come again|"
               r"повтори(?: еще раз| пожалуйста)?|что ты сказал|не расслышал",
     "go_on": r"go on|continue|keep going|carry on|next|продолжай|дальше|дочитай|договори",
+    # a dictation for a session (the one named, or the one just talked about, or the only one): «Go ahead.», then the
+    # next phrase — long, ended by a long pause — goes into it whole
+    "dictate": r"(?:take a note|take dictation|let me dictate|i'll dictate|dictate|запоминай текст|записывай(?: текст| "
+               r"сообщение)?|сейчас продиктую|диктую)(?: (?:to|for|для) (?P<name>.+))?",
     # a session's last message as it is, in pieces (the session by name, or the one just talked about, or the only one)
     "verbatim": r"(?:read (?:me )?(?:it |that )?(?:out )?(?:word for word|verbatim|in full|whole)|прочитай (?:мне )?"
                 r"(?:дословно|целиком|слово в слово)|читай (?:дословно|целиком))(?: (?P<name>.+))?",
@@ -144,6 +150,7 @@ class Radio:
         self._refused: tuple[Action, str, float] | None = None  # refused for a passing reason: «try again» repeats it
         self._verbatim: list[str] | None = None  # what is left of «read it word for word»; None — none is being read
         self._topic = ""  # the session last acted on or told about: «read it word for word» with no name reads it
+        self._long_phrase = False  # the next phrase is a dictation: a long pause ends it (DICTATION_SILENCE_S)
 
     # --- the loops ---
 
@@ -302,6 +309,13 @@ class Radio:
             return self._piece(), False
         if kind == "go_on" and self._verbatim is not None:
             return self._piece(), False
+        if kind == "dictate":
+            session = self._session_named(match.group("name") or "")
+            if session is None:
+                return "For which session? Say «take a note for» and its name.", False
+            self._dictating = (Action("send", session.id, session.title or session.id[:8]), self.clock())
+            self._long_phrase = True
+            return "Go ahead.", False
         if kind == "quiet":
             self._quiet_until = self.clock() + QUIET_S
             return "Okay, I'll keep quiet for an hour.", True
@@ -452,7 +466,9 @@ class Radio:
     def _transcribe(self, preroll: list[np.ndarray]) -> str | None:
         """The phrase as text; None when no words came (noise); "" when the recognition failed."""
         names = [s.title for s in self.sessions if s.title][:40]
-        listener = self.listener([self.name, *names])
+        long, self._long_phrase = self._long_phrase, False  # «take a note»: this phrase is a dictation (0.3.0)
+        limit = MAX_DICTATION_S if long else MAX_PHRASE_S
+        listener = self.listener([self.name, *names], DICTATION_SILENCE_S) if long else self.listener([self.name, *names])
         try:
             listener.open()
         except Exception:  # noqa: BLE001
@@ -476,10 +492,10 @@ class Radio:
                 elapsed = time.monotonic() - started
                 if elapsed >= NO_WORDS_S and not listener.heard():
                     return None  # a cough, a keyboard: no words — the stream is closed, nothing is said
-                if elapsed >= MAX_PHRASE_S and not committed:
+                if elapsed >= limit and not committed:
                     listener.commit()
                     committed = True
-                if elapsed >= MAX_PHRASE_S + RESULT_WAIT_S:
+                if elapsed >= limit + RESULT_WAIT_S:
                     return "" if listener.failed else None
         finally:  # closing its socket takes a quarter of a second (02.12): the phrase goes on to the brain meanwhile
             threading.Thread(target=listener.close, name="stt-close", daemon=True).start()

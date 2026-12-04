@@ -19,6 +19,7 @@ import re
 import socket
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 from walkie import __version__
@@ -104,7 +105,7 @@ def build(config: Config):
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
-                  listener=lambda terms: make_listener(config, terms), voice=voice, brain=brain, watchers=watchers,
+                  listener=partial(make_listener, config), voice=voice, brain=brain, watchers=watchers,
                   link=link, hands=Hands(link, watchers, keyboard), senior=senior, name=config.name,
                   wake_threshold=config.wake_threshold, barge_in=config.barge_in, open_line_s=config.open_line_s,
                   ack=config.ack, filler=config.filler, senior_dirs=config.senior_dirs)

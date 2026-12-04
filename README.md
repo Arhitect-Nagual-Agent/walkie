@@ -89,7 +89,9 @@ edges; issues welcome.
   model call. "Stop" or "not that" right after walkie sent a text stops the turn that text started; "try again" after
   a refusal that passes (you were typing, VS Code wasn't in front, a tab didn't come up) repeats it. "Read it word for
   word" reads a session's last message as it is — no retelling — in pieces of about 900 characters; "next" for more.
-  Said at the end of a longer phrase after its name — "…, Jarvis, are you there?" — they are heard too.
+  Said at the end of a longer phrase after its name — "…, Jarvis, are you there?" — they are heard too. "Take a note
+  for docs" — "Go ahead." — and what you dictate next, up to five minutes and ended by a pause of 2.5 s, goes into
+  that session whole.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front

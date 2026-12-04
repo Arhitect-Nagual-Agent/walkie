@@ -120,5 +120,5 @@ class Scribe:
             self._done.set()
 
 
-def make_listener(config, keyterms: list[str]) -> Listener:
-    return Scribe(config.elevenlabs_key, config.stt_model, config.language, keyterms)
+def make_listener(config, keyterms: list[str], silence_s: float = SILENCE_S) -> Listener:
+    return Scribe(config.elevenlabs_key, config.stt_model, config.language, keyterms, silence_s=silence_s)

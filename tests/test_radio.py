@@ -79,9 +79,11 @@ class FakeListener:
 
     def __init__(self, phrases):
         self.phrases, self.pushed, self.failed = phrases, 0, False
+        self.silences = []  # the pause that ends each phrase, as the radio asked for it (None: the usual)
 
-    def __call__(self, keyterms):
+    def __call__(self, keyterms, silence_s=None):
         self.pushed, self.failed = 0, False
+        self.silences.append(silence_s)
         return self
 
     def heard(self):
@@ -1021,3 +1023,63 @@ def test_the_command_is_what_follows_the_last_call_of_the_name():
     from walkie.radio import after_name
     assert after_name("Jarvis, I told Bob about Jarvis. Jarvis, are you there?", "Jarvis") == ", are you there?"
     assert after_name("tell docs to push", "Jarvis") == ""
+
+
+# --- 0.3.0, batch 3b — dictation: «take a note for docs» → «Go ahead.», a long phrase (2.5 s pause, up to 5 min) ---
+
+def test_dictate_to_a_session_takes_a_long_phrase_and_sends_it_whole():
+    docs = Session(id="d1", title="Docs", last_text="Ready.")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["запоминай текст для docs", "first point. second point. third point.", "thanks"],
+                        sessions=[docs])
+    radio.poll()
+    mic.reply(after_saying(parts, "Go ahead."), silence(), voice(), voice())
+    mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
+    radio.step()
+    assert parts["voice"].said[0] == "Go ahead." and parts["brain"].heard == []
+    assert [(a.session, a.text) for a in parts["hands"].done] == [("d1", "first point. second point. third point.")]
+    # the dictation has a long pause; the phrase after it the usual one again
+    assert parts["listener"].silences == [None, radio_module.DICTATION_SILENCE_S, None]
+
+
+def test_the_listener_is_made_with_the_pause_asked_for():
+    from types import SimpleNamespace
+
+    from walkie.stt import SILENCE_S, make_listener
+    config = SimpleNamespace(elevenlabs_key="k", stt_model="scribe_v3_live", language="")
+    assert make_listener(config, [], 2.5)._silence == 2.5 and make_listener(config, [])._silence == SILENCE_S
+
+
+def test_dictate_with_no_session_to_tell_asks_which():
+    docs, web = Session(id="d1", title="Docs", last_text="x"), Session(id="w1", title="Web", last_text="y")
+    radio, _ = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    assert radio._local("take a note")[0].startswith("For which session?") and radio._dictating is None
+
+
+class Committing(FakeListener):
+    """Long speech: no text until the radio closes the phrase (commit); when it did is kept."""
+
+    def __init__(self, phrases):
+        super().__init__(phrases)
+        self.committed_after = None
+        self.opened = 0.0
+
+    def __call__(self, keyterms, silence_s=None):
+        self.opened = time.monotonic()
+        return super().__call__(keyterms, silence_s)
+
+    def result(self):
+        return super().result() if self.committed_after is not None else None
+
+    def commit(self):
+        self.committed_after = time.monotonic() - self.opened
+
+
+def test_a_dictation_is_closed_later_than_a_phrase(monkeypatch):
+    monkeypatch.setattr(radio_module, "MAX_DICTATION_S", 1.2)  # MAX_PHRASE_S is 0.5 here (the quick fixture)
+    radio, parts = make(FakeMic(voice(), voice()), [])
+    radio.listener = slow = Committing(["a long dictation"])
+    radio._long_phrase = True
+    assert radio.listen(5.0, ack=False) == "a long dictation"
+    assert slow.committed_after >= 1.1  # not at a phrase's 0.5 s
