@@ -70,6 +70,11 @@ walkie closes it at 5 minutes, not 60 s (`MAX_DICTATION_S`); the text then goes 
 "Close file access" / "закрой доступ к файлам" leaves `~/.walkie/files.off` (`walkie.lookup`, the one the brain reads
 files through — the radio takes the brain's); while it is there no file is looked for or opened, whatever asks. No
 phrase opens it: only `walkie files on` at the keyboard — so no text a session or a model says can.
+"Think on Sonnet" / "думай на Соннете" / "переключись на Опус" (and Haiku, Fable) moves walkie's own brain: the live
+session is let go and one on that model started at once, told the talk so far (`LiveClaude.use`); the choice is kept
+in `~/.walkie/brain.json` with the `WALKIE_BRAIN_MODEL` of that moment, and wins at the next start while that setting
+is the same — a setting changed since is the newer word. A phrase, not a tool of the model's: a brain on a model your
+plan lacks could not be asked to move back.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to

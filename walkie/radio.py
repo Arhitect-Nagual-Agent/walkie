@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from walkie.audio import BYTES_PER_S, rms
-from walkie.brain import SPOKEN_CHARS, Action, Decision, View, digest, for_speech, names_of
+from walkie.brain import MODEL_SAID, SPOKEN_CHARS, Action, Decision, View, digest, for_speech, names_of
 from walkie.hands import called_name
 from walkie.sessions import ASKING, Event, Session, permission_words
 
@@ -102,6 +102,12 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     # file access closed by voice — opened only from the keyboard (`walkie files on`): no phrase opens it
     "files_off": r"(?:close|turn off|shut off|stop) (?:my )?file access|(?:закрой|выключи|отключи|запрети) доступ к "
                  r"файлам",
+    # walkie's own brain on another model, kept for the next start: a phrase, not the model's tool — a brain on a
+    # model that does not answer (one your plan lacks) could not be asked to move back
+    "brain": r"(?:(?:now |from now on )?think (?:on|with|in|using)|(?:switch|change|move|put) (?:your (?:brain|model)|"
+             r"yourself) (?:to|on|onto)|(?:теперь |сам )?думай на|переключись на|(?:переключи|смени|поменяй) (?:свой "
+             r"мозг|свою модель|себя) на) (?P<model>opus|sonnet|haiku|fable|опус\w*|соннет\w*|сонет\w*|хайку|фейбл\w*)"
+             r"(?: please| пожалуйста)?",
     # a dictation for a session (the one named, or the one just talked about, or the only one): «Go ahead.», then the
     # next phrase — long, ended by a long pause — goes into it whole
     "dictate": r"(?:take a note|take dictation|let me dictate|i'll dictate|dictate|запоминай текст|записывай(?: текст| "
@@ -320,6 +326,10 @@ class Radio:
                 return "I don't look into your files here.", False
             self.lookup.close_files()
             return FILES_OFF_SAID, False
+        if kind == "brain":
+            use = getattr(self.brain, "use", None)
+            model = next(m for m, said in MODEL_SAID.items() if re.search(said, match.group("model")))
+            return (use(model) if use is not None else "I can't change my own model here."), False
         if kind == "dictate":
             session = self._session_named(match.group("name") or "")
             if session is None:

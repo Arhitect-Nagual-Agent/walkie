@@ -96,7 +96,8 @@ edges; issues welcome.
   Said at the end of a longer phrase after its name — "…, Jarvis, are you there?" — they are heard too. "Take a note
   for docs" — "Go ahead." — and what you dictate next, up to five minutes and ended by a pause of 2.5 s, goes into
   that session whole. "Close file access" shuts walkie out of your files at once; only `walkie files on`, typed at
-  the keyboard, lets it back in.
+  the keyboard, lets it back in. "Think on Sonnet" (Opus, Haiku, Fable) moves walkie's own brain to that model and
+  keeps it for the next start — it works even when the brain doesn't answer.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
@@ -291,7 +292,7 @@ Everything is in `~/.walkie/config.env` — [the annotated example](walkie/confi
 | `WALKIE_NAME` | `Jarvis` | what it calls itself |
 | `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto |
 | `WALKIE_WAKE_MODEL` / `_THRESHOLD` | `hey_jarvis_v0.1` / `0.5` | your own openWakeWord model; lower hears you more easily |
-| `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name |
+| `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name; "think on Sonnet" overrides it until you change it |
 | `WALKIE_CLAUDE` | found by itself | the `claude` walkie runs |
 | `WALKIE_TTS_MODEL` | `eleven_v4_turbo` | with v4 the answer is said while it's written; with other models, once it's written |
 | `WALKIE_SENIOR` / `_MODEL` / `_DIRS` | on / `opus` / — | the senior, and extra folders it may read |

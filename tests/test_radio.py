@@ -1116,3 +1116,44 @@ def test_the_radio_closes_the_brains_own_lookup():
     radio = Radio(**parts, open_line_s=0.3)
     radio._local("close file access")
     assert lookup.closed == 1
+
+
+# --- 0.3.0, batch 4 — «think on Sonnet»: walkie's own brain on another model, without asking the model ---
+
+class Moving(FakeBrain):
+    def __init__(self, *decisions):
+        super().__init__(*decisions)
+        self.used = []
+
+    def use(self, model):
+        self.used.append(model)
+        return f"Now I think on {model.capitalize()}."
+
+
+def test_think_on_a_model_moves_the_brain_without_asking_it():
+    # a phrase, not a tool of the model's: a brain on a model that does not answer (one your plan lacks) could not
+    # be asked to move back
+    radio, parts = make(FakeMic(), [])
+    parts["brain"] = Moving()
+    radio = Radio(**parts, open_line_s=0.3)
+    for said, model in (("think on sonnet", "sonnet"), ("Think on Opus, please.", "opus"),
+                        ("switch your brain to haiku", "haiku"), ("думай на соннете", "sonnet"),
+                        ("переключись на опус", "opus"), ("смени свою модель на хайку", "haiku"),
+                        ("think on fable", "fable")):
+        assert radio._local(said) == (f"Now I think on {model.capitalize()}.", False), said
+    assert parts["brain"].used == ["sonnet", "opus", "haiku", "sonnet", "opus", "haiku", "fable"]
+    for other in ("put the backend on sonnet", "i think the backend should be on sonnet", "think about sonnet",
+                  "switch to sonnet"):
+        assert radio._local(other) is None, other  # a session's model, or no order: the model's to work out
+
+
+def test_think_on_is_said_and_remembered_and_a_brain_that_cant_move_says_so():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["думай на соннете"])
+    parts["brain"] = Moving()
+    radio = Radio(**parts, open_line_s=0.3)
+    radio.step()
+    assert parts["brain"].used == ["sonnet"] and parts["brain"].heard == []
+    assert parts["voice"].said == ["Now I think on Sonnet."]
+    assert ("думай на соннете", "Now I think on Sonnet.") in parts["brain"].remembered
+    plain, _ = make(FakeMic(), [])  # a brain of your own with no use()
+    assert plain._local("think on sonnet") == ("I can't change my own model here.", False)

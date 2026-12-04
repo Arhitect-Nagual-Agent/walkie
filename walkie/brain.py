@@ -30,6 +30,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from importlib import resources
@@ -481,12 +482,16 @@ def tools(names: list[str], tabs: list[str] = ()) -> list[Tool]:
 
 class Brain:
     def __init__(self, model: Model, system: str, deadline_s: float = DEADLINE_S, tags: bool = True,
-                 codex_typing: bool = False, lookup=None) -> None:
+                 codex_typing: bool = False, lookup=None, usual: str = "",
+                 keep: Callable[[str], None] | None = None) -> None:
         """``model`` — the live session that thinks (walkie.claude_live.LiveClaude); ``system`` — its prompt
         (load_prompt), handed to it now, so it can start before the first phrase; ``lookup`` — what it reads besides the
-        sessions: VS Code's Problems and git, the senior's notes, the files of a project (walkie.lookup.Lookup)."""
+        sessions: VS Code's Problems and git, the senior's notes, the files of a project (walkie.lookup.Lookup);
+        ``usual`` — the model your settings name, ``keep(model)`` — keeps a model chosen by voice for the next start
+        (walkie.config.choose_brain)."""
         self._model, self._system, self._deadline_s, self._tags = model, system, deadline_s, tags
         self._codex_typing, self.lookup = codex_typing, lookup
+        self._usual, self._keep = usual, keep
         self._history: list[tuple[float, str, str]] = []  # (when, heard, said)
         self._news: list[tuple[float, str]] = []  # what walkie said on its own: agents' words, so data
         model.prepare(system)
@@ -499,6 +504,23 @@ class Brain:
     def close(self) -> None:
         """walkie stops: the session is let go."""
         self._model.close()
+
+    def use(self, model: str) -> str:
+        """«think on Sonnet» (0.3.0, the radio's set_brain): the session goes on ``model`` from the next phrase, and
+        your choice is kept for walkie's next start. What to say."""
+        move = getattr(self._model, "use", None)
+        if move is None:
+            return "I can't change my own model here."
+        shown = model.capitalize()
+        if not move(model):
+            return f"I already think on {shown}."
+        if self._keep is not None:
+            try:
+                self._keep(model)
+            except OSError:  # it holds till walkie stops all the same
+                log.exception("the brain's model was not kept for the next start")
+        back = model != self._usual and self._usual in MODEL_SAID
+        return f"Now I think on {shown}." + (f" To go back, say: think on {self._usual.capitalize()}." if back else "")
 
     def remember(self, at: float, heard: str, said: str, cut: str | None = None) -> None:
         """What was heard and said, for the next phrases — told to the session too, which leaves out what it knows

@@ -27,6 +27,8 @@ from walkie.config import (
     REQUIRED_FLAGS,
     Config,
     ConfigError,
+    choose_brain,
+    chosen_brain,
     claude_flags,
     claude_login,
     claude_on_path,
@@ -103,13 +105,15 @@ def build(config: Config):
     system = load_prompt(config.home, config.name, voice.tags, codex_typing=keyboard is not None)
     # the brain: a live Claude Code session on your Claude subscription, in a folder of its own; its words go into
     # the voice's socket as it writes them
-    model = LiveClaude(config.brain_dir, config.claude_exe, model=config.brain_model, voice=voice.stream,
-                       clean=lambda text: for_speech(text, None, tags=voice.tags))
+    # — on the model you chose by voice («think on Sonnet», kept in ~/.walkie/brain.json), else on WALKIE_BRAIN_MODEL
+    model = LiveClaude(config.brain_dir, config.claude_exe, model=chosen_brain(config.home, config.brain_model),
+                       voice=voice.stream, clean=lambda text: for_speech(text, None, tags=voice.tags))
     # what it reads besides the sessions (0.3.0): VS Code's Problems and git through the bridge, the senior's notes,
     # your files — the radio closes that by voice («close file access»), `walkie files on` opens it
     lookup = Lookup(link, config.home / "notes", config.home, Reader(config.home / "reader", config.claude_exe),
                     WebSearch(config.home / "web", config.claude_exe))
-    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None, lookup=lookup)
+    brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None, lookup=lookup,
+                  usual=config.brain_model, keep=partial(choose_brain, config.home, configured=config.brain_model))
     senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
@@ -159,7 +163,7 @@ def run(config: Config, args) -> int:
     if login is not None and not login["loggedIn"]:
         print(f"Claude Code is not signed in: {SIGN_IN} — walkie's brain runs on your Claude subscription.")
         return 2
-    ok, said = subscription(login, config.brain_model)
+    ok, said = subscription(login, chosen_brain(config.home, config.brain_model))
     if ok is False:  # signed in, not with your Claude account: said, not refused — `auth status` also sees an
         print(f"Warning: {said}.")  # apiKeyHelper of your settings, which walkie's brain doesn't load
     problems = ensure_models(config.models_dir, config.wake_model)
@@ -261,7 +265,7 @@ def doctor(config: Config, args) -> int:
     else:
         check("Claude Code", *claude_code(claude))
     if claude and os.path.isfile(claude) and not is_shim(claude):
-        ok, said = subscription(claude_login(claude), config.brain_model)
+        ok, said = subscription(claude_login(claude), chosen_brain(config.home, config.brain_model))
         check("Claude subscription", bool(ok), said)
     else:
         check("Claude subscription", False, "needs Claude Code")

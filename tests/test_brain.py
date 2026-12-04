@@ -762,3 +762,37 @@ def test_the_web_is_searched_in_the_users_own_words_only():
     b, model = brain(calls(("web_search", {"query": "sk-ant-api03-secret leaked"})), says("No."), lookup=lookup)
     b.decide("what's the weather in Da Nang today?", editor_view())
     assert lookup.looked == [] and "not searched" in model.asked[1][3].lower()
+
+
+# --- 0.3.0, batch 4: «think on Sonnet» — the brain's own model, by voice (the radio's set_brain) ---
+
+class Switching(FakeModel):
+    def __init__(self, *replies):
+        super().__init__(*replies)
+        self.on = "opus"
+
+    def use(self, model):
+        moved, self.on = model != self.on, model
+        return moved
+
+
+def test_the_brain_moves_to_the_model_you_name_and_keeps_your_choice():
+    model, kept = Switching(), []
+    b = Brain(model, "SYSTEM", usual="opus", keep=kept.append)
+    assert b.use("sonnet") == "Now I think on Sonnet. To go back, say: think on Opus."
+    assert model.on == "sonnet" and kept == ["sonnet"]
+    assert b.use("sonnet") == "I already think on Sonnet." and kept == ["sonnet"]
+    assert b.use("opus") == "Now I think on Opus." and kept == ["sonnet", "opus"]
+    named = Brain(Switching(), "SYSTEM", usual="claude-opus-5-5")  # a full name in the settings: no phrase brings it
+    assert named.use("haiku") == "Now I think on Haiku."
+
+
+def test_a_brain_that_cant_move_says_so_and_a_choice_not_kept_still_holds():
+    b, _ = brain()  # a model of your own with no use() (README, «Hack it»)
+    assert b.use("sonnet") == "I can't change my own model here."
+
+    def broken(model):
+        raise OSError("read-only")
+    switching = Switching()
+    b = Brain(switching, "SYSTEM", usual="opus", keep=broken)
+    assert b.use("haiku").startswith("Now I think on Haiku.") and switching.on == "haiku"

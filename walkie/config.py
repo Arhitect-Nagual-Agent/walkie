@@ -314,6 +314,29 @@ def is_shim(exe: str) -> bool:
     return str(exe).lower().endswith((".cmd", ".bat"))
 
 
+BRAIN_CHOICE = "brain.json"  # in walkie's folder: the model chosen by voice («think on Sonnet», 0.3.0)
+BRAIN_MODELS = ("opus", "sonnet", "haiku", "fable")  # what walkie's brain is moved to by voice
+
+
+def chosen_brain(home: Path, configured: str) -> str:
+    """The model walkie's brain thinks on: the one you chose by voice, while WALKIE_BRAIN_MODEL is what it was when
+    you chose it — a setting changed since is the newer word, and wins; else the setting."""
+    try:
+        kept = json.loads((Path(home) / BRAIN_CHOICE).read_text(encoding="utf-8-sig"))  # PowerShell 5.1 writes a BOM
+    except (OSError, ValueError):
+        return configured
+    if isinstance(kept, dict) and kept.get("model") in BRAIN_MODELS and kept.get("over") == configured:
+        return kept["model"]
+    return configured
+
+
+def choose_brain(home: Path, model: str, configured: str) -> None:
+    """Keeps the model you chose by voice for walkie's next start, over the setting it had then (``configured``)."""
+    path = Path(home) / BRAIN_CHOICE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"model": model, "over": configured}), encoding="utf-8")
+
+
 def claude_login(exe: str) -> dict | None:
     """How this Claude Code is signed in, as ``claude auth status --json`` says to walkie's own runs (own_run_env, no
     API key): ``loggedIn``; ``authMethod`` — «claude.ai» is your Claude account, «oauth_token» a token of

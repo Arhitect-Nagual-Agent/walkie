@@ -576,3 +576,42 @@ def test_run_needs_claude_code_and_the_elevenlabs_key_alone(tmp_path: Path, monk
     assert cli.main(["run"]) == 2
     out = capsys.readouterr().out
     assert "Claude Code" in out and "GEMINI" not in out
+
+
+# --- 0.3.0, batch 4: «think on Sonnet» — the brain's model chosen by voice, kept for walkie's next start ---
+
+def test_the_brains_model_chosen_by_voice_is_kept_until_the_setting_changes(tmp_path):
+    from walkie.config import choose_brain, chosen_brain
+    assert chosen_brain(tmp_path, "opus") == "opus"  # nothing chosen
+    choose_brain(tmp_path, "sonnet", "opus")
+    assert chosen_brain(tmp_path, "opus") == "sonnet"
+    assert chosen_brain(tmp_path, "haiku") == "haiku"  # WALKIE_BRAIN_MODEL changed since: the newer word wins
+    (tmp_path / "brain.json").write_text('{"model": "gpt", "over": "opus"}', encoding="utf-8")
+    assert chosen_brain(tmp_path, "opus") == "opus"  # no model walkie's brain is moved to by voice
+    (tmp_path / "brain.json").write_text('{"model": "haiku", "over": "opus"}', encoding="utf-8-sig")  # PowerShell
+    # 5.1 writes a byte-order mark, and json refuses one
+    assert chosen_brain(tmp_path, "opus") == "haiku"
+    (tmp_path / "brain.json").write_text("not json", encoding="utf-8")
+    assert chosen_brain(tmp_path, "opus") == "opus"
+
+
+def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it(tmp_path, monkeypatch, capsys):
+    import types
+
+    import walkie.__main__ as cli
+    from walkie.config import choose_brain
+
+    home = tmp_path / "w"
+    choose_brain(home, "sonnet", "opus")
+    part = lambda *a, **k: types.SimpleNamespace(asks={}, sessions=list, tags=False, stream=None)  # noqa: E731
+    for name in ("walkie.audio.Mic", "walkie.audio.Speaker", "walkie.wake.WakeWord", "walkie.link.Link",
+                 "walkie.tts.make_voice"):
+        monkeypatch.setattr(name, part)  # no microphone, port or voice here: only how the brain is wired
+    radio, _ = cli.build(Config.load({"WALKIE_HOME": str(home)}))
+    live = radio.brain._model
+    assert live.name == "claude-sonnet" and radio.brain._usual == "opus"
+    radio.brain._keep("haiku")  # what «think on Haiku» keeps: over the setting of now
+    assert json.loads((home / "brain.json").read_text(encoding="utf-8")) == {"model": "haiku", "over": "opus"}
+    monkeypatch.setenv("WALKIE_HOME", str(home))
+    fake_claude(monkeypatch, tmp_path)
+    assert "walkie's brain is haiku" in doctor_rows(cli.main, capsys)["Claude subscription"]["detail"]
