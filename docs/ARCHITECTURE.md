@@ -61,7 +61,9 @@ it and said nothing", which may have gone through. "Ещё раз" alone still m
 retelling; markdown and link addresses out, a path by its file name), in pieces of about 900 characters cut at a
 sentence's end, each said whole (an answer is cut near 400); "next" / "дальше" says the next piece, then "That's the
 end of it." The session: the one named (a name two share is asked about), else the one just acted on, else the only
-one that said anything.
+one that said anything. A longer phrase with walkie's name inside is read for one of these after the name's last call
+("I was telling Bob about it, Jarvis, are you there?"); anything else after the name ("tell docs that Jarvis says
+thanks") goes to the model as before.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to

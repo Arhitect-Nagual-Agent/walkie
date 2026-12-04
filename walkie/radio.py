@@ -249,6 +249,8 @@ class Radio:
                 self.say(forced)
             return False, False
         local = self._local(words)
+        if local is None and (tail := after_name(words, self.name)):  # «…, Jarvis, are you there?» (the radio's)
+            local = self._local(tail)
         if local is not None:  # «are you there?», «repeat», «go on», «be quiet», «thanks» — no model asked
             said, end = local
             self.brain.remember(now, words, said)
@@ -671,6 +673,13 @@ def pieces(text: str, size: int = PIECE_CHARS) -> list[str]:
         else:
             piece = f"{piece} {sentence}".strip()
     return out + ([piece] if piece else [])
+
+
+def after_name(words: str, name: str) -> str:
+    """What follows the last call of walkie's name in a phrase («…release, Jarvis, are you there?» → «are you there?»);
+    "" when the name is not in it. Only a short command of walkie's own is taken from it (radio._local)."""
+    found = list(re.finditer(rf"\b{re.escape(name)}\b", words, re.I))
+    return words[found[-1].end():].strip() if found else ""
 
 
 def without_name(words: str, name: str) -> str:

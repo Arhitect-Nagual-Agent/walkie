@@ -999,3 +999,25 @@ def test_word_for_word_with_a_name_two_sessions_share_asks_which():
     radio, _ = make(FakeMic(), [], sessions=[first, second])
     radio.poll()
     assert radio._local("read it word for word api")[0].startswith("Which session?")  # never the first of two
+
+
+# --- 0.3.0, batch 3b — a short command after the name at the end of a longer phrase (the radio's) ---
+
+def test_a_short_command_after_the_name_at_the_end_of_a_long_phrase_is_done():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()),
+                        ["I was telling Bob about the release, Jarvis, are you there?"])
+    radio.step()
+    assert parts["voice"].said == ["I'm here."] and parts["brain"].heard == []
+
+
+def test_the_name_inside_a_text_is_no_call():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["tell docs that Jarvis says thanks"],
+                        Decision(say="Send that to Docs?"))
+    radio.step()
+    assert len(parts["brain"].heard) == 1  # «says thanks» after the name is no short command of walkie's
+
+
+def test_the_command_is_what_follows_the_last_call_of_the_name():
+    from walkie.radio import after_name
+    assert after_name("Jarvis, I told Bob about Jarvis. Jarvis, are you there?", "Jarvis") == ", are you there?"
+    assert after_name("tell docs to push", "Jarvis") == ""
