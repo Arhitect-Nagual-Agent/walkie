@@ -1294,3 +1294,19 @@ def test_without_the_tellers_answer_a_turn_is_told_by_its_first_words():
     radio.step()
     assert parts["voice"].said == ["Docs is waiting for you: Push them to main?"] and teller.asked == []  # its question, as asked
 
+
+def test_walkie_says_its_own_phrases_in_the_language_you_speak():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), [])
+    parts["listener"] = FakeListener(["тут"], language="ru")
+    radio = Radio(**parts, open_line_s=0.3, language="en")  # set to English, heard in Russian: Russian
+    radio.step()
+    assert parts["voice"].said == ["На связи."]
+    english, parts = make(FakeMic(), [])
+    english.say("Sent to Backend.")
+    assert parts["voice"].said == ["Sent to Backend."]  # nothing set, nothing heard: English
+    russian, parts = make(FakeMic(), [], language="ru")
+    russian.say("Sent to Backend.")
+    assert parts["voice"].said == ["Отправил в Backend."]  # WALKIE_LANGUAGE=ru before a word is heard
+    russian.say(russian.ack)  # «Слушаю.» is no answer «repeat» says again
+    assert parts["voice"].said[-1] == "Слушаю." and russian._last_said == "Отправил в Backend."
+

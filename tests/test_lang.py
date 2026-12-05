@@ -45,7 +45,8 @@ def test_every_language_file_holds_only_what_walkie_reads():
 
     assert lang.CODES, "no language file at all"
     for code, file in lang.FILES.items():
-        assert set(file.WORDS) <= {"asks", "negations", "not_sent", "local"}, code
+        assert set(file.WORDS) <= {"asks", "negations", "not_sent", "local", "said"}, code
+        assert set(file.WORDS.get("said", {})) <= set(lang.SAID), code  # only walkie's own phrases are put in
         assert set(file.WORDS.get("asks", {})) <= set(ASKS) and set(file.WORDS.get("local", {})) <= set(LOCAL), code
     for kind, pattern in lang.phrases():  # what walkie.radio reads of a phrase is there
         if kind in ("dictate", "verbatim"):
@@ -141,4 +142,35 @@ def test_what_asks_nothing_in_a_language_is_no_ask(language, kind, said):
     from walkie.brain import asks
 
     assert not asks(kind, said), (language, said)
+
+
+# --- walkie's own words in your language (WORDS["said"]): its phrases put in, a model's and a session's left as they are ---
+
+def test_walkies_own_phrases_are_said_in_your_language():
+    from walkie import lang
+
+    assert lang.speak("Sent to Backend.", "ru") == "Отправил в Backend."
+    assert lang.speak("Sent to Backend. Stopped Docs.", "rus") == "Отправил в Backend. Остановил Docs."
+    assert lang.speak("Backend is done: All 42 tests pass.", "ru") == "Backend: готово — All 42 tests pass."
+    assert lang.speak("Docs is waiting for you: Push them to main?", "ru") == "Docs ждёт тебя: Push them to main?"
+    assert lang.speak("Send that to Backend API?", "ru") == "Отправить это в Backend API?"
+    assert lang.speak("Over.", "ru") == "До связи." and lang.speak("Yes?", "ru") == "Слушаю."
+
+
+def test_what_is_not_walkies_own_or_has_no_translation_stays_as_it_is():
+    from walkie import lang
+
+    assert lang.speak("The backend is halfway through the migration.", "ru") == "The backend is halfway through the migration."
+    assert lang.speak("Sent to Backend.", "en") == "Sent to Backend." and lang.speak("Sent to Backend.", "") == "Sent to Backend."
+    assert lang.speak("Sent to Backend.", "sw") == "Sent to Backend."  # no file of its words: English
+    assert lang.speak("I resent to Backend.", "ru") == "I resent to Backend."  # a phrase only inside another word
+    assert lang.speak("The log says Sent to Backend.", "ru") == "The log says Sent to Backend."  # inside a sentence
+
+
+def test_every_language_says_every_phrase_with_the_same_places():
+    from walkie import lang
+
+    for code, file in lang.FILES.items():
+        for english, theirs in file.WORDS.get("said", {}).items():
+            assert sorted(lang.SLOT.findall(english)) == sorted(lang.SLOT.findall(theirs)), (code, english)
 

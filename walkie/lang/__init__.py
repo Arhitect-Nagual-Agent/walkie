@@ -95,6 +95,51 @@ def alternatives(key: str, kind: str | None = None, spaced: bool | None = None) 
     return "".join(f"|{word}" for word in listed(key, kind, spaced))
 
 
+# walkie's own phrases a language's file may say in its words (WORDS["said"]): {name}, {model}, {command} hold a name;
+# {rest} holds what follows — a session's words, said as they are
+SAID = ("Yes?", "One sec.", "Over.", "I'm here.", "Go ahead.", "Okay, I'll keep quiet for an hour.",
+        "Okay, I'm talking again.", "Okay, dropped.", "Sent to {name}.", "Queued for {name}, after its turn.",
+        "Stopped {name}.", "Typed into {name} — send it when you're ready.", "Send that to {name}?",
+        "Send to {name}: {rest}", "Which session?", "What should I tell {name}?", "Stop {name}?",
+        "Run /{command} in {name}?", "{name} is done: {rest}", "{name} is done.", "{name} is waiting for you: {rest}",
+        "{name} is waiting for you.", "My brain isn't answering right now, so I did nothing.",
+        "My Claude subscription has hit its limit, so I did nothing.",
+        "I couldn't hear that — the speech recognition failed. Say it again?",
+        "File access is off. Only the keyboard turns it back on: walkie files on.", "Now I think on {model}.",
+        "To go back, say: think on {model}.", "I already think on {model}.",
+        "I asked the senior. I'll tell you when it answers.", "The senior: {rest}", "The rest is in the note.",
+        "Saved all files.", "Already sent that to {name}.", "That's the end of it.", "There's nothing left of it.",
+        "I haven't said anything yet.")
+SLOT = re.compile(r"\{(\w+)\}")
+_SPOKEN: dict[str, list[tuple[re.Pattern, str]]] = {}
+
+
+def _phrase(english: str) -> re.Pattern:
+    """An English phrase of walkie's as a pattern: where a sentence starts, its slots for names."""
+    parts, at = [], 0
+    for slot in SLOT.finditer(english):
+        parts.append(re.escape(english[at:slot.start()]))
+        parts.append(r"(?P<rest>.+)" if slot.group(1) == "rest" else rf"(?P<{slot.group(1)}>[^.!?«»]+?)")
+        at = slot.end()
+    parts.append(re.escape(english[at:]))
+    return re.compile(r"(?:^|(?<=[.!?…] ))" + "".join(parts) + r"(?=\s|$)", re.S)
+
+
+def speak(text: str, language: str | None) -> str:
+    """walkie's own words in your language: each of its phrases (SAID) that the language's file says in its words is
+    put in; a model's and a session's words stay as they are. English, or a language with no file: as it is."""
+    file = FILES.get(code(language))
+    said = getattr(file, "WORDS", {}).get("said", {}) if file is not None else {}
+    if not said:
+        return text
+    if code(language) not in _SPOKEN:  # the longest first: «X is done: …» before «X is done.»
+        _SPOKEN[code(language)] = [(_phrase(english), said[english])
+                                   for english in sorted(said, key=len, reverse=True) if english in SAID]
+    for pattern, theirs in _SPOKEN[code(language)]:
+        text = pattern.sub(lambda found, theirs=theirs: theirs.format(**found.groupdict()), text)
+    return text
+
+
 def with_words(pattern: re.Pattern, key: str, kind: str | None = None) -> re.Pattern:
     """``pattern`` — English's and Russian's words for a check — and every language's: whole words in a language
     written with spaces, anywhere in one written without."""

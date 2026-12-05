@@ -142,7 +142,7 @@ class Radio:
     def __init__(self, *, mic, speaker, wake, listener, voice, brain, watchers, link, hands, senior=None,
                  name: str = "Jarvis", wake_threshold: float = 0.5, barge_in: bool = True,
                  open_line_s: float = OPEN_LINE_S, ack: str = ACK, filler: str = FILLER,
-                 senior_dirs: tuple = (), clock=time.time, lookup=None, teller=None) -> None:
+                 senior_dirs: tuple = (), clock=time.time, lookup=None, teller=None, language: str = "") -> None:
         """``listener(keyterms)`` makes a fresh speech-to-text for one phrase; ``lookup`` — what reads your files
         (walkie.lookup: «close file access» shuts it); the rest are walkie's parts."""
         self.mic, self.speaker, self.wake, self.listener, self.voice = mic, speaker, wake, listener, voice
@@ -152,6 +152,7 @@ class Radio:
         self.open_line_s, self.ack, self.filler = open_line_s, ack, filler
         self.senior_dirs = tuple(Path(p) for p in senior_dirs)
         self.teller = teller  # a finished turn retold in a sentence (walkie.reader.Teller); None — by its first words
+        self.speaks = language  # WALKIE_LANGUAGE: walkie's own words are said in it until a phrase is heard in another
         self.sessions: list[Session] = []
         self._closed: list[Session] = []
         self._threads: list[tuple[str, str]] = []
@@ -563,10 +564,12 @@ class Radio:
     def say(self, text: str, interruptible: bool = True, whole: bool = False) -> bool:
         """Says ``text``; False when you talked over it (it stopped at once). ``whole`` — not cut near SPOKEN_CHARS, as
         an answer is: a piece of «read it word for word» is said as it is."""
-        text = for_speech(text, None if whole else SPOKEN_CHARS, tags=self.voice.tags)
+        own = text in (self.ack, self.filler)  # not what «repeat» says again (0.3.0)
+        text = for_speech(lang.speak(text, self._language or self.speaks), None if whole else SPOKEN_CHARS,
+                          tags=self.voice.tags)  # walkie's own phrases in your language (0.3.0)
         if not text:
             return True
-        if text not in (self.ack, self.filler):  # what «repeat» says again (0.3.0)
+        if not own:
             self._last_said = text
         log.info("saying %d chars", len(text))
         return self._play(lambda: self.voice.speech(text), threading.Event(), interruptible)
