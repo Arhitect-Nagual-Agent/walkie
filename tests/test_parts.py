@@ -638,6 +638,7 @@ def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it
     assert live.name == "claude-sonnet" and radio.brain._usual == "opus"
     assert radio.senior._effort == "medium"  # WALKIE_SENIOR_EFFORT's default reaches the senior
     assert radio.hands.errands._path == home / "errands.json"  # what you asked each session, kept in walkie's folder
+    assert radio.teller._workdir == home / "teller"  # a finished turn retold by a Claude Code of its own
     radio.brain._keep("haiku")  # what «think on Haiku» keeps: over the setting of now
     assert json.loads((home / "brain.json").read_text(encoding="utf-8")) == {"model": "haiku", "over": "opus"}
     monkeypatch.setenv("WALKIE_HOME", str(home))

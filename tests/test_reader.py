@@ -96,3 +96,22 @@ def test_without_its_denylist_nothing_is_read(tmp_path):
     taken = tmp_path / "taken"
     taken.write_text("a file where its own folder should be", encoding="utf-8")
     assert Reader(taken, exe=lambda: "claude", runner=ran).ask(tmp_path / "f.txt", "?") is None
+
+
+# --- 0.3.0: a finished turn retold in a sentence (the radio's) — a Claude Code of its own, Haiku, no tools ---
+
+def test_a_finished_turn_is_retold_by_haiku_with_no_tools(tmp_path):
+    from walkie.reader import Teller
+
+    ran = Ran(answered("All 42 tests pass and the change is pushed."))
+    said = Teller(tmp_path / "teller", exe=lambda: "claude", runner=ran, flags=lambda exe: frozenset({"--safe-mode"})
+                  ).ask("Backend", "I've completed the task. Summary: 42 tests pass; pushed to main.")
+    assert said == "All 42 tests pass and the change is pushed."
+    command = ran.command
+    assert "Backend" in command[2] and "42 tests pass; pushed to main" in command[2]
+    assert command[command.index("--tools") + 1] == "" and command[command.index("--model") + 1] == "haiku"
+    assert "--safe-mode" in command and "--add-dir" not in command
+    echo = Ran(answered("Backend is done: added pagination."))  # what walkie says before it, said again (live)
+    assert Teller(tmp_path / "t", exe=lambda: "claude", runner=echo, flags=lambda exe: frozenset()).ask(
+        "Backend", "…") == "added pagination."
+

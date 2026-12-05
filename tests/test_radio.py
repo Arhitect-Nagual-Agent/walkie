@@ -1250,3 +1250,47 @@ def test_the_brain_sees_what_you_asked_each_session():
     plain, _ = make(FakeMic(), [])
     assert plain.view().errands == {}
 
+
+# --- 0.3.0: a finished turn told in a sentence of its own (the radio's retelling, Haiku) ---
+
+class FakeTeller:
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def ask(self, title, text):
+        self.asked.append((title, text))
+        return self.answer
+
+
+def told_news(radio, wait_s=2.0):
+    end = time.monotonic() + wait_s
+    while not radio._news and time.monotonic() < end:
+        time.sleep(0.01)
+
+
+def test_a_finished_turn_is_told_in_a_sentence_of_the_tellers():
+    backend = Session(id="b1", title="Backend", last_text="I've completed the task. Here is what changed: …")
+    teller = FakeTeller("All 42 tests pass and it pushed to main.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("done", backend, 400)], teller=teller)
+    radio.poll()
+    told_news(radio)
+    radio.step()
+    assert parts["voice"].said == ["Backend is done: All 42 tests pass and it pushed to main."]
+    assert teller.asked == [("Backend", backend.last_text)]
+
+
+def test_without_the_tellers_answer_a_turn_is_told_by_its_first_words():
+    backend = Session(id="b1", title="Backend", last_text="All 42 tests pass. Coverage is 91%.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("done", backend, 400)],
+                        teller=FakeTeller(None))
+    radio.poll()
+    told_news(radio)
+    radio.step()
+    assert parts["voice"].said == ["Backend is done: All 42 tests pass."]
+    waiting = Session(id="d1", title="Docs", last_text="Push them to main?")
+    teller = FakeTeller("Docs wants a push.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("waiting", waiting, 30)], teller=teller)
+    radio.poll()
+    radio.step()
+    assert parts["voice"].said == ["Docs is waiting for you: Push them to main?"] and teller.asked == []  # its question, as asked
+

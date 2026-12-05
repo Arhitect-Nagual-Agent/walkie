@@ -72,7 +72,8 @@ edges; issues welcome.
   you asked each one through it for two days, so "the chat where we picked a laptop" is found whatever its tab is
   called now.
 - **Tells you what needs you.** "Docs is waiting for you: push them to main?" "Backend is done: all 42 tests pass."
-  "API needs your permission to run a command." (Done is announced after turns of three minutes or more.)
+  "API needs your permission to run a command." (Done is announced after turns of three minutes or more, in a
+  sentence on what the session did — retold by Haiku on your plan, about three seconds — not its first words.)
 - **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
   Claude Code plugin, not keystrokes; a busy session gets it after its current turn. If the text isn't your own
   words, walkie reads it back first. "Type it into the backend, I'll send it myself" only puts your words into that
@@ -350,6 +351,8 @@ What leaves your machine:
   own — Haiku, Read and Grep only, the file's folder and no other, without your CLAUDE.md and memory, nothing kept; the
   brain gets its short answer. A key file (`.env`, `*.pem`, `id_rsa`, `credentials*`, …) is never read: walkie
   refuses it by name, and that Claude Code has the senior's denylist — a file that asks for the key beside it gets none.
+- **To Anthropic, through Claude Code, when a session finishes a long turn:** its last message (the end of it, 4,000
+  characters at most), retold in a sentence by a Claude Code of its own — Haiku, no tools, nothing kept.
 - **To Anthropic, through Claude Code, when you ask to search the web:** your query, in your own words (a query that
   isn't yours is not sent) — searched by a Claude Code of its own with WebSearch alone, without your CLAUDE.md and
   memory.

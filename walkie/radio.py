@@ -142,7 +142,7 @@ class Radio:
     def __init__(self, *, mic, speaker, wake, listener, voice, brain, watchers, link, hands, senior=None,
                  name: str = "Jarvis", wake_threshold: float = 0.5, barge_in: bool = True,
                  open_line_s: float = OPEN_LINE_S, ack: str = ACK, filler: str = FILLER,
-                 senior_dirs: tuple = (), clock=time.time, lookup=None) -> None:
+                 senior_dirs: tuple = (), clock=time.time, lookup=None, teller=None) -> None:
         """``listener(keyterms)`` makes a fresh speech-to-text for one phrase; ``lookup`` — what reads your files
         (walkie.lookup: «close file access» shuts it); the rest are walkie's parts."""
         self.mic, self.speaker, self.wake, self.listener, self.voice = mic, speaker, wake, listener, voice
@@ -151,6 +151,7 @@ class Radio:
         self.name, self.threshold, self.barge_in, self.clock = name, wake_threshold, barge_in, clock
         self.open_line_s, self.ack, self.filler = open_line_s, ack, filler
         self.senior_dirs = tuple(Path(p) for p in senior_dirs)
+        self.teller = teller  # a finished turn retold in a sentence (walkie.reader.Teller); None — by its first words
         self.sessions: list[Session] = []
         self._closed: list[Session] = []
         self._threads: list[tuple[str, str]] = []
@@ -224,7 +225,10 @@ class Radio:
         self._closed = list(self.watchers.closed(now))
         self._threads = list(self.watchers.threads())
         for event in events:
-            self._tell(news_of(event), about=(event.kind, event.session.id, ""))
+            if event.kind == "done" and self.teller is not None and event.session.last_text:
+                threading.Thread(target=self._retell, args=(event,), name="retell", daemon=True).start()
+            else:
+                self._tell(news_of(event), about=(event.kind, event.session.id, ""))
         for event in told:
             session = next((s for s in sessions if s.id == event.get("session")), None)
             title = session.title if session and session.title else "A session"
@@ -649,6 +653,18 @@ class Radio:
         player.join()
         self.mic.drain()  # what the mic heard was walkie's own voice
         return True
+
+    def _retell(self, event: Event) -> None:
+        """A finished turn told by what it did — a sentence of the teller's (0.3.0, the radio's: Haiku on your plan) —
+        not by its first words; by them when the teller has no answer. Off the watch's thread: a slow answer holds
+        no session's news."""
+        title = event.session.title or ("Codex" if event.session.kind == "codex" else "A session")
+        try:
+            said = self.teller.ask(title, event.session.last_text)
+        except Exception:  # noqa: BLE001 - its news is told all the same
+            log.exception("a finished turn was not retold")
+            said = None
+        self._tell(f"{title} is done: {said}" if said else news_of(event), about=(event.kind, event.session.id, ""))
 
     def _tell(self, text: str, first: bool = False, about: About | None = None) -> None:
         """News to say at the next quiet moment; ``about`` — what has to stay true for it to be said then."""

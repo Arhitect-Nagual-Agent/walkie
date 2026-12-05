@@ -102,7 +102,7 @@ def build(config: Config):
     from walkie.link import Link
     from walkie.lookup import Lookup
     from walkie.radio import Radio
-    from walkie.reader import Reader, WebSearch
+    from walkie.reader import TELL_TIMEOUT_S, Reader, Teller, WebSearch
     from walkie.senior import Senior
     from walkie.stt import make_listener
     from walkie.tts import make_voice
@@ -133,7 +133,8 @@ def build(config: Config):
                   link=link, hands=Hands(link, watchers, keyboard, errands=Errands(config.home / "errands.json")),
                   senior=senior, name=config.name,
                   wake_threshold=config.wake_threshold, barge_in=config.barge_in, open_line_s=config.open_line_s,
-                  ack=config.ack, filler=config.filler, senior_dirs=config.senior_dirs)
+                  ack=config.ack, filler=config.filler, senior_dirs=config.senior_dirs,
+                  teller=Teller(config.home / "teller", config.claude_exe, timeout_s=TELL_TIMEOUT_S))
     link.on_state, link.on_stop = radio.state, radio.stop  # `walkie status`, `walkie stop` (0.3.0)
     return radio, link
 
