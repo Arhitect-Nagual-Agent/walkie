@@ -99,6 +99,9 @@ class Link:
         self._next_id = 0
         self._stopped = False
         self._serving = False
+        # walkie's own command line (0.3.0): `walkie status` asks how the walkie that runs is, `walkie stop` stops it
+        self.on_state: Callable[[], dict] | None = None
+        self.on_stop: Callable[[], None] | None = None
         self._server = _Server(("127.0.0.1", port), self._handler())
         self.port = self._server.server_address[1]
 
@@ -376,11 +379,13 @@ class Link:
                     return self._answer(413)
                 raw = self.rfile.read(length) if length > 0 else b""
                 url = urlparse(self.path)
-                bridge = url.path.startswith("/bridge/")
+                own, bridge = url.path.startswith("/walkie/"), url.path.startswith("/bridge/")
                 ident = link._signed(method, self.path, self.headers, raw,
-                                     "x-walkie-window" if bridge else "x-walkie-session")
+                                     "x-walkie-cli" if own else "x-walkie-window" if bridge else "x-walkie-session")
                 if ident is None:
                     return self._answer(401)
+                if own:
+                    return self._own(method, url.path)
                 if method == "GET":
                     return self._get(url, ident, bridge)
                 try:
@@ -412,6 +417,22 @@ class Link:
                 command = link._next(ident)
                 return self._answer(200 if command is not None else 204, command, again_s=link.pace_s)
 
+            def _own(self, method: str, path: str) -> None:
+                """walkie's own command line, signed as «cli»: its state; a stop, done once the answer is out."""
+                if method == "GET" and path == "/walkie/state":
+                    try:
+                        state = link.on_state() if link.on_state is not None else {}
+                    except Exception:  # noqa: BLE001 - a status that fails is said as one
+                        log.exception("walkie's state could not be told")
+                        return self._answer(500)
+                    return self._answer(200, state)
+                if method == "POST" and path == "/walkie/stop":
+                    self._answer(200, {"ok": True})
+                    if link.on_stop is not None:
+                        threading.Thread(target=link.on_stop, name="stop", daemon=True).start()
+                    return None
+                return self._answer(404)
+
             def do_GET(self) -> None:  # noqa: N802
                 self._serve("GET")
 
@@ -419,6 +440,36 @@ class Link:
                 self._serve("POST")
 
         return Handler
+
+
+def ask_walkie(port: int, token: str, method: str, path: str, body: dict | None = None,
+               timeout: float = 3.0) -> tuple[int, dict | None] | None:
+    """walkie's own command line asking the walkie that runs, signed as «cli»: (status, its answer); None when none
+    answers with walkie's proof — nothing listens there, or someone else does."""
+    import http.client
+    import secrets
+
+    raw = json.dumps(body).encode("utf-8") if body is not None else b""
+    nonce, ts = secrets.token_hex(16), str(int(time.time() * 1000))
+    headers = {"x-walkie-cli": "cli", "x-walkie-ts": ts, "x-walkie-nonce": nonce,
+               "authorization": "Walkie " + sign(token, method, path, "cli", ts, nonce, sha(raw)),
+               "content-type": "application/json", "content-length": str(len(raw))}
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            connection.request(method, path, body=raw or None, headers=headers)
+            reply = connection.getresponse()
+            data = reply.read()
+        finally:
+            connection.close()
+    except (OSError, http.client.HTTPException):
+        return None
+    if reply.getheader("x-walkie-proof") != sign(token, "walkie", nonce, str(reply.status), sha(data)):
+        return None
+    try:
+        return reply.status, (json.loads(data) if data else None)
+    except ValueError:
+        return None
 
 
 def sign(token: str, *parts: str) -> str:

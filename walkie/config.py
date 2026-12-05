@@ -95,6 +95,7 @@ class Config:
     port: int = DEFAULT_PORT
     senior: bool = True  # a long-lived Claude Code session for questions that take thought
     senior_model: str = "opus"
+    senior_effort: str = "medium"  # how hard the senior thinks (Claude Code's --effort): quicker answers
     senior_dirs: tuple[Path, ...] = ()  # folders the senior may read besides your live sessions' folders
     claude: str = ""  # the Claude Code executable; "" finds it
     claude_projects: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
@@ -105,6 +106,7 @@ class Config:
     open_line_s: float = 12.0  # after an answer, go on without the wake word for this long
     ack: str = "Yes?"  # said when you pause after the wake word
     filler: str = "One sec."  # said when the brain takes long
+    diary: bool = False  # every exchange kept in ~/.walkie/diary, by day (0.3.0): what you say stays on your disk
     retired: tuple[str, ...] = ()  # the settings of walkie 0.1's brains still set in your file (RETIRED)
 
     @staticmethod
@@ -134,6 +136,7 @@ class Config:
             port=_number("WALKIE_PORT", get("WALKIE_PORT", str(DEFAULT_PORT)), int),
             senior=_flag("WALKIE_SENIOR", get("WALKIE_SENIOR"), True),
             senior_model=get("WALKIE_SENIOR_MODEL", "opus"),
+            senior_effort=get("WALKIE_SENIOR_EFFORT", "medium"),
             senior_dirs=tuple(Path(p).expanduser() for p in get("WALKIE_SENIOR_DIRS").split(os.pathsep) if p.strip()),
             claude=get("WALKIE_CLAUDE"),
             claude_projects=claude_dir / "projects",
@@ -141,6 +144,7 @@ class Config:
             watch=tuple(w.strip().lower() for w in get("WALKIE_WATCH", "claude,codex").split(",") if w.strip()),
             codex_typing=_flag("WALKIE_CODEX_TYPING", get("WALKIE_CODEX_TYPING"), False),
             barge_in=_flag("WALKIE_BARGE_IN", get("WALKIE_BARGE_IN"), True),
+            diary=_flag("WALKIE_DIARY", get("WALKIE_DIARY"), False),
             open_line_s=_number("WALKIE_OPEN_LINE_S", get("WALKIE_OPEN_LINE_S", "12")),
             ack=get("WALKIE_ACK", "Yes?"),
             filler=get("WALKIE_FILLER", "One sec."),
@@ -312,6 +316,29 @@ def is_shim(exe: str) -> bool:
     """An npm .cmd/.bat shim: Windows runs it through cmd.exe, which re-parses the command line it is given, and a
     kill of it leaves the Claude Code it started running."""
     return str(exe).lower().endswith((".cmd", ".bat"))
+
+
+BRAIN_CHOICE = "brain.json"  # in walkie's folder: the model chosen by voice («think on Sonnet», 0.3.0)
+BRAIN_MODELS = ("opus", "sonnet", "haiku", "fable")  # what walkie's brain is moved to by voice
+
+
+def chosen_brain(home: Path, configured: str) -> str:
+    """The model walkie's brain thinks on: the one you chose by voice, while WALKIE_BRAIN_MODEL is what it was when
+    you chose it — a setting changed since is the newer word, and wins; else the setting."""
+    try:
+        kept = json.loads((Path(home) / BRAIN_CHOICE).read_text(encoding="utf-8-sig"))  # PowerShell 5.1 writes a BOM
+    except (OSError, ValueError):
+        return configured
+    if isinstance(kept, dict) and kept.get("model") in BRAIN_MODELS and kept.get("over") == configured:
+        return kept["model"]
+    return configured
+
+
+def choose_brain(home: Path, model: str, configured: str) -> None:
+    """Keeps the model you chose by voice for walkie's next start, over the setting it had then (``configured``)."""
+    path = Path(home) / BRAIN_CHOICE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"model": model, "over": configured}), encoding="utf-8")
 
 
 def claude_login(exe: str) -> dict | None:

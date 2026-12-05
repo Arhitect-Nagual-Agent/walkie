@@ -48,14 +48,21 @@ class Scribe:
         self._done = threading.Event()
         self._text = ""
         self._heard = False  # any words at all, partial or committed
+        self._heard_in = ""  # the language Scribe heard the phrase in (0.3.0: walkie.lang, the brain's safe mode)
         self.failed = False
+
+    @property
+    def language(self) -> str:
+        """The language the phrase was heard in, as Scribe names it («spa», «es»); before it can tell (some four words)
+        — the one you set (WALKIE_LANGUAGE), "" for none."""
+        return self._heard_in or self._language
 
     def open(self, timeout: float = 5.0) -> None:
         connect = self._connect
         if connect is None:
             from websockets.sync.client import connect
         params = [("model_id", self._model), ("audio_format", "pcm_16000"), ("commit_strategy", "vad"),
-                  ("vad_silence_threshold_secs", str(self._silence))]
+                  ("vad_silence_threshold_secs", str(self._silence)), ("include_language_detection", "true")]
         if self._language:
             params.append(("language_code", self._language))
         params += [("keyterms", term) for term in self._keyterms]
@@ -109,6 +116,8 @@ class Scribe:
             text = str(message.get("text", "")).strip()
             if text:
                 self._heard = True
+            if message.get("language_code"):  # on the partials, once some four words tell it
+                self._heard_in = str(message["language_code"])
             if kind.startswith("committed_transcript") and text:
                 self._finish(text)
             elif "error" in kind:
@@ -120,5 +129,5 @@ class Scribe:
             self._done.set()
 
 
-def make_listener(config, keyterms: list[str]) -> Listener:
-    return Scribe(config.elevenlabs_key, config.stt_model, config.language, keyterms)
+def make_listener(config, keyterms: list[str], silence_s: float = SILENCE_S) -> Listener:
+    return Scribe(config.elevenlabs_key, config.stt_model, config.language, keyterms, silence_s=silence_s)

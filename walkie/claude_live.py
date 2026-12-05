@@ -118,6 +118,19 @@ class LiveClaude:
             if self._prompt is not None:
                 self._ready(self._prompt)
 
+    def use(self, model: str) -> bool:
+        """Thinks on ``model`` from now on («think on Sonnet», 0.3.0): the session on the old one is let go and one on
+        ``model`` started at once — it is told the talk so far. False — it thinks on it already."""
+        with self._lock:
+            if model == self._model:
+                return False
+            self._model, self.name = model, f"claude-{model}"
+            session, self._session = self._session, None
+        if session is not None:
+            self._end(session)
+        threading.Thread(target=self.warm, name="live-warm", daemon=True).start()
+        return True
+
     def close(self) -> None:
         """Lets the session go and waits for its Claude Code to exit, killing one that stays: walkie stops right
         after, and a thread left to wait for it would stop with walkie."""

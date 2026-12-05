@@ -257,6 +257,23 @@ def test_scribe_tells_words_from_noise():
     words.close()
 
 
+def test_scribe_tells_the_language_it_heard():
+    import time
+
+    socket = FakeSocket([{"message_type": "partial_transcript", "text": "simamisha", "language_code": None},
+                         {"message_type": "partial_transcript", "text": "simamisha backend sasa", "language_code": "swa"},
+                         {"message_type": "committed_transcript", "text": "simamisha backend sasa"}])
+    seen = []
+    scribe = Scribe("key", language="", connect=lambda url, **kw: seen.append(url) or socket)
+    scribe.open()
+    time.sleep(0.6)
+    assert scribe.result() == "simamisha backend sasa" and scribe.language == "swa"
+    assert "include_language_detection=true" in seen[0]
+    scribe.close()
+    told = Scribe("key", language="es", connect=lambda url, **kw: FakeSocket([]))
+    assert told.language == "es"  # nothing heard yet: the language you set
+
+
 def test_scribe_keyterms_are_short_and_few():
     scribe = Scribe("key", keyterms=["x" * 60, *[f"term {i}" for i in range(40)]])
     assert len(scribe._keyterms) <= 20 and all(len(t) <= 40 for t in scribe._keyterms)
@@ -576,3 +593,113 @@ def test_run_needs_claude_code_and_the_elevenlabs_key_alone(tmp_path: Path, monk
     assert cli.main(["run"]) == 2
     out = capsys.readouterr().out
     assert "Claude Code" in out and "GEMINI" not in out
+
+
+# --- 0.3.0, batch 4: «think on Sonnet» — the brain's model chosen by voice, kept for walkie's next start ---
+
+def test_the_brains_model_chosen_by_voice_is_kept_until_the_setting_changes(tmp_path):
+    from walkie.config import choose_brain, chosen_brain
+    assert chosen_brain(tmp_path, "opus") == "opus"  # nothing chosen
+    choose_brain(tmp_path, "sonnet", "opus")
+    assert chosen_brain(tmp_path, "opus") == "sonnet"
+    assert chosen_brain(tmp_path, "haiku") == "haiku"  # WALKIE_BRAIN_MODEL changed since: the newer word wins
+    (tmp_path / "brain.json").write_text('{"model": "gpt", "over": "opus"}', encoding="utf-8")
+    assert chosen_brain(tmp_path, "opus") == "opus"  # no model walkie's brain is moved to by voice
+    (tmp_path / "brain.json").write_text('{"model": "haiku", "over": "opus"}', encoding="utf-8-sig")  # PowerShell
+    # 5.1 writes a byte-order mark, and json refuses one
+    assert chosen_brain(tmp_path, "opus") == "haiku"
+    (tmp_path / "brain.json").write_text("not json", encoding="utf-8")
+    assert chosen_brain(tmp_path, "opus") == "opus"
+
+
+def built(monkeypatch, environ: dict):
+    """walkie wired as `walkie run` wires it — with no microphone, port or voice: only how its parts are joined."""
+    import types
+
+    import walkie.__main__ as cli
+
+    part = lambda *a, **k: types.SimpleNamespace(asks={}, sessions=list, tags=False, stream=None)  # noqa: E731
+    for name in ("walkie.audio.Mic", "walkie.audio.Speaker", "walkie.wake.WakeWord", "walkie.link.Link",
+                 "walkie.tts.make_voice"):
+        monkeypatch.setattr(name, part)
+    radio, link = cli.build(Config.load(environ))
+    assert (link.on_state, link.on_stop) == (radio.state, radio.stop)  # `walkie status` and `walkie stop` reach it
+    return radio
+
+
+def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it(tmp_path, monkeypatch, capsys):
+    import walkie.__main__ as cli
+    from walkie.config import choose_brain
+
+    home = tmp_path / "w"
+    choose_brain(home, "sonnet", "opus")
+    radio = built(monkeypatch, {"WALKIE_HOME": str(home)})
+    live = radio.brain._model
+    assert live.name == "claude-sonnet" and radio.brain._usual == "opus"
+    assert radio.senior._effort == "medium"  # WALKIE_SENIOR_EFFORT's default reaches the senior
+    assert radio.hands.errands._path == home / "errands.json"  # what you asked each session, kept in walkie's folder
+    assert radio.teller._workdir == home / "teller"  # a finished turn retold by a Claude Code of its own
+    assert radio.speaks == "en"  # WALKIE_LANGUAGE: walkie's own words in it until a phrase is heard in another
+    radio.brain._keep("haiku")  # what «think on Haiku» keeps: over the setting of now
+    assert json.loads((home / "brain.json").read_text(encoding="utf-8")) == {"model": "haiku", "over": "opus"}
+    monkeypatch.setenv("WALKIE_HOME", str(home))
+    fake_claude(monkeypatch, tmp_path)
+    assert "walkie's brain is haiku" in doctor_rows(cli.main, capsys)["Claude subscription"]["detail"]
+
+
+# --- 0.3.0, batch 4: the diary — off unless you turn it on (WALKIE_DIARY=1) ---
+
+def test_walkie_keeps_a_diary_only_when_you_turn_it_on_and_doctor_says_which(tmp_path, monkeypatch, capsys):
+    import walkie.__main__ as cli
+
+    assert Config.load({"WALKIE_HOME": str(tmp_path)}).diary is False
+    assert built(monkeypatch, {"WALKIE_HOME": str(tmp_path)}).brain._diary is None
+    diary = built(monkeypatch, {"WALKIE_HOME": str(tmp_path), "WALKIE_DIARY": "1", "WALKIE_NAME": "Friday"}).brain._diary
+    assert diary.folder == tmp_path / "diary" and diary._name == "Friday"
+    monkeypatch.setenv("WALKIE_HOME", str(tmp_path))
+    fake_claude(monkeypatch, tmp_path)
+    row = doctor_rows(cli.main, capsys)["Diary"]
+    assert row["optional"] and not row["ok"] and "WALKIE_DIARY=1" in row["detail"]
+    monkeypatch.setenv("WALKIE_DIARY", "1")
+    row = doctor_rows(cli.main, capsys)["Diary"]
+    assert row["ok"] and str(tmp_path / "diary") in row["detail"]
+
+
+def test_the_senior_thinks_at_medium_effort_unless_set():
+    assert Config.load({"WALKIE_HOME": "x"}).senior_effort == "medium"
+    assert Config.load({"WALKIE_HOME": "x", "WALKIE_SENIOR_EFFORT": "high"}).senior_effort == "high"
+
+
+# --- 0.3.0: `walkie status` and `walkie stop` reach the walkie that runs ---
+
+def test_walkie_status_and_stop_reach_the_walkie_that_runs(tmp_path, monkeypatch, capsys):
+    import threading
+
+    from walkie.__main__ import main
+    from walkie.link import Link
+
+    home = tmp_path / "w"
+    home.mkdir()
+    token = "t" * 64
+    (home / "link.token").write_text(token, encoding="utf-8")
+    server = Link(0, token)
+    server.start()
+    (home / "link.port").write_text(str(server.port), encoding="utf-8")
+    stopped = threading.Event()
+    server.on_state = lambda: {"sessions": 2, "files": False, "brain": "claude-sonnet", "quiet_min": 0}
+    server.on_stop = stopped.set
+    monkeypatch.setenv("WALKIE_HOME", str(home))
+    monkeypatch.setenv("WALKIE_WATCH", "claude")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))  # no sessions of yours in the digest
+    try:
+        assert main(["status"]) == 0
+        assert capsys.readouterr().out.splitlines()[0] == ("walkie is running: 2 live sessions, the brain on "
+                                                           "claude-sonnet, file access off.")
+        assert main(["stop"]) == 0 and stopped.wait(2)
+        assert "stopping" in capsys.readouterr().out
+    finally:
+        server.stop()
+    assert main(["stop"]) == 0 and "isn't running" in capsys.readouterr().out
+    main(["status"])
+    assert capsys.readouterr().out.splitlines()[0] == "walkie is not running."
+

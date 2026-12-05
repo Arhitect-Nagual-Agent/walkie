@@ -153,6 +153,50 @@ test('a stop with no turn under way is answered as not done', async ($, on) => {
   expect(heard.told('/link/result')).toEqual([{ id: 'c2', ok: false, detail: 'no turn is running' }])
 })
 
+// 0.3.0, the radio's «type it in, I'll send it myself»: into the prompt box as a draft, never sent
+const FILL = { id: 'c3', kind: 'fill', text: 'run the tests again', args: '' }
+
+test('a text to type goes into the prompt box after what you typed there, and is not sent', async ($, on) => {
+  mock.env(on, PANEL)
+  const clock = mock.clock(on)
+  const heard = walkie(on, [{ status: 200, body: FILL }])
+  const filled: Array<{ text: string; mode: unknown }> = []
+  const submitted: string[] = []
+  on('prompt.read', () => ({ value: { text: 'and then', cursor: 8 } }))
+  on('prompt.fill', (_, e) => {
+    filled.push({ text: e.text, mode: e.mode })
+    return { isFilled: true }
+  })
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  await $.session.start(START)
+  await clock.settle()
+  expect(filled).toEqual([{ text: ' run the tests again', mode: 'append' }])
+  expect(submitted).toEqual([])
+  expect(heard.told('/link/result')).toEqual([{ id: 'c3', ok: true, detail: 'filled' }])
+})
+
+test('an empty prompt box takes the text as it is; a box that takes nothing is said so', async ($, on) => {
+  mock.env(on, PANEL)
+  const clock = mock.clock(on)
+  const heard = walkie(on, [{ status: 200, body: FILL }, { status: 200, body: { ...FILL, id: 'c4' } }])
+  const filled: Array<{ text: string; mode: unknown }> = []
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.fill', (_, e) => {
+    filled.push({ text: e.text, mode: e.mode })
+    return { isFilled: filled.length === 1 } // the second: no box took it (a refusal of a hook's own is not passed on)
+  })
+  await $.session.start(START)
+  await clock.settle()
+  await clock.advance(1_000)
+  await clock.settle()
+  expect(filled[0]).toEqual({ text: 'run the tests again', mode: 'replace' })
+  expect(heard.told('/link/result')).toEqual([{ id: 'c3', ok: true, detail: 'filled' },
+    { id: 'c4', ok: false, detail: 'its prompt box did not take it' }])
+})
+
 test('the session\'s end says goodbye and stops asking', async ($, on) => {
   mock.env(on, PANEL)
   const clock = mock.clock(on)

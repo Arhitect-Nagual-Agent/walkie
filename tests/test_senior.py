@@ -191,3 +191,105 @@ def test_credential_files_are_denied_by_name():
     rules = deny_rules([Path("/work")])
     for name in (".credentials.json", "auth.json", ".git-credentials", ".claude.json", "*.tfstate", "hosts.yml"):
         assert f"Read(**/{name})" in rules, name
+
+
+# --- 0.3.0, the radio's senior: its thinking, the same question asked once, what it is busy with ---
+
+ANSWER = {"session_id": "s", "result": "", "structured_output": {"spoken": "Two things are left.", "note": ""}}
+
+
+def test_the_senior_thinks_at_the_effort_set_where_claude_code_has_it(tmp_path: Path):
+    run = FakeRun(ANSWER)
+    ask(Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, effort="medium",
+               flags=lambda exe: {"--json-schema", "--effort"}), "q", [])
+    command = run.commands[0]
+    assert command[command.index("--effort") + 1] == "medium"
+    older = FakeRun(ANSWER)
+    ask(Senior(tmp_path / "s2", tmp_path / "n", exe=lambda: "claude", runner=older, effort="medium",
+               flags=lambda exe: {"--json-schema"}), "q", [])
+    assert "--effort" not in older.commands[0]  # a flag it doesn't know would end it at once
+
+
+def test_the_same_question_within_half_an_hour_is_answered_from_the_last_answer(tmp_path: Path):
+    now = [1_800_000_000.0]
+    run = FakeRun(ANSWER)
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, clock=lambda: now[0],
+                    flags=lambda exe: {"--json-schema"})
+    assert ask(senior, "What's left in the API?", []) == "The senior: Two things are left."
+    now[0] += 600
+    said = senior.ask("what's left in the API", "digest", [], done=lambda spoken: None)
+    assert said == "The senior answered that 10 minutes ago: Two things are left." and len(run.commands) == 1
+    now[0] += 1800  # past half an hour: asked anew
+    assert ask(senior, "What's left in the API?", []) == "The senior: Two things are left." and len(run.commands) == 2
+
+
+def test_what_the_senior_is_busy_with_is_known(tmp_path: Path):
+    gate = threading.Event()
+
+    class Slow(FakeRun):
+        def __call__(self, command, **kwargs):
+            gate.wait(5)
+            return super().__call__(command, **kwargs)
+
+    now = [1_800_000_000.0]
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=Slow(ANSWER), clock=lambda: now[0],
+                    flags=lambda exe: {"--json-schema"})
+    assert senior.status() == ""
+    done = threading.Event()
+    assert senior.ask("do the docs match the API?", "digest", [], done=lambda spoken: done.set()) == ""
+    now[0] += 120
+    assert senior.status() == "The senior is thinking about «do the docs match the API?» — for 2 minutes now."
+    gate.set()
+    assert done.wait(5)
+    assert senior.status().startswith("The senior's last answer, at ") and "«Two things are left.»" in senior.status()
+    now[0] += 49 * 3600
+    assert senior.status() == ""  # older than two days: not told
+
+
+def test_the_last_weeks_commits_go_with_the_question(tmp_path: Path):
+    run = FakeRun(ANSWER)
+    api, docs, api_tests = tmp_path / "api", tmp_path / "docs", tmp_path / "api" / "tests"
+    for folder in (api, docs, api_tests):
+        folder.mkdir(parents=True, exist_ok=True)
+    logs = {"api": "2026-12-04 add pagination", "tests": "2026-12-04 add pagination", "docs": ""}
+
+    def git(folder):  # a session in the repository's subfolder: the same commits, told once
+        return logs[folder.name]
+
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, flags=lambda exe: {"--json-schema"},
+                    git=git, home=tmp_path / "home")
+    ask(senior, "what did we do this week?", [api, docs, api_tests])
+    prompt = run.kwargs[0]["input"]
+    assert "Commits of the last week" in prompt and prompt.count("add pagination") == 1
+
+
+def test_a_weeks_commits_are_read_from_git_itself(tmp_path: Path):
+    import shutil
+
+    import pytest
+
+    from walkie.senior import week_of_commits
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "api"
+    repo.mkdir()
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=30)
+    (repo / "app.py").write_text("x = 1", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=30)
+    subprocess.run(["git", *who, "-C", str(repo), "commit", "-q", "-m", "add pagination"], check=True, timeout=30)
+    assert week_of_commits(repo).endswith("add pagination") and week_of_commits(tmp_path / "nothing") == ""
+    old = tmp_path / "old"  # a commit of ten days ago is not this week's
+    old.mkdir()
+    subprocess.run(["git", "init", "-q", str(old)], check=True, timeout=30)
+    (old / "a.py").write_text("y = 2", encoding="utf-8")
+    subprocess.run(["git", "-C", str(old), "add", "."], check=True, timeout=30)
+    import datetime
+    import os
+
+    then = (datetime.datetime.now() - datetime.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S")
+    subprocess.run(["git", *who, "-C", str(old), "commit", "-q", "-m", "old work"], check=True, timeout=30,
+                   env={**os.environ, "GIT_AUTHOR_DATE": then, "GIT_COMMITTER_DATE": then})
+    assert week_of_commits(old) == ""
+

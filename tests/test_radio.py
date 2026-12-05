@@ -1,5 +1,6 @@
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -77,11 +78,13 @@ class FakeListener:
     """Gives the next scripted phrase once it has been pushed a few frames. A phrase None is noise (no words ever
     come); a phrase False is a recognition that fails."""
 
-    def __init__(self, phrases):
-        self.phrases, self.pushed, self.failed = phrases, 0, False
+    def __init__(self, phrases, language=""):
+        self.phrases, self.pushed, self.failed, self.language = phrases, 0, False, language
+        self.silences = []  # the pause that ends each phrase, as the radio asked for it (None: the usual)
 
-    def __call__(self, keyterms):
+    def __call__(self, keyterms, silence_s=None):
         self.pushed, self.failed = 0, False
+        self.silences.append(silence_s)
         return self
 
     def heard(self):
@@ -200,7 +203,7 @@ def written(text, stream=None) -> Speech:
 
 class FakeBrain:
     def __init__(self, *decisions):
-        self.decisions, self.heard, self.remembered = list(decisions), [], []
+        self.decisions, self.heard, self.remembered, self.views = list(decisions), [], [], []
         self.heard_when_cut = []  # what you heard of its words when your voice cut them; None — not cut
         self.readied = self.closed = 0
 
@@ -212,6 +215,7 @@ class FakeBrain:
 
     def decide(self, words, view, called=False):
         self.heard.append((words, called))
+        self.views.append(view)
         return self.decisions.pop(0) if self.decisions else Decision()
 
     def remember(self, at, heard, said, cut=None):
@@ -282,11 +286,11 @@ def quick(monkeypatch):
     monkeypatch.setattr(radio_module, "NO_WORDS_S", 0.3)
 
 
-def make(mic, phrases, *decisions, sessions=(), events=(), speaker=None, hands=None):
+def make(mic, phrases, *decisions, sessions=(), events=(), speaker=None, hands=None, **radio):
     parts = dict(mic=mic, speaker=speaker or FakeSpeaker(), wake=FakeWake(), listener=FakeListener(list(phrases)),
                  voice=FakeVoice(), brain=FakeBrain(*decisions), watchers=FakeWatchers(sessions, events),
                  link=FakeLink(), hands=hands or FakeHands())
-    return Radio(**parts, open_line_s=0.3), parts
+    return Radio(**parts, open_line_s=0.3, **radio), parts
 
 
 def after_saying(parts, phrase, times=1):
@@ -546,11 +550,12 @@ def test_the_call_itself_is_not_part_of_your_words():
 
 class FakeSenior:
     def __init__(self):
-        self.asked, self.words = [], []
+        self.asked, self.words, self.folders = [], [], []
 
     def ask(self, question, context, folders, done, words=""):
         self.asked.append(question)
         self.words.append(words)
+        self.folders.append(list(folders))
         return ""
 
 
@@ -744,3 +749,564 @@ def test_the_senior_gets_your_own_words_with_the_brains_question():
     radio.step()
     assert radio.senior.asked == ["Explore the backend session's last change"]
     assert radio.senior.words == ["Look at what backend did last, ask the senior"]
+
+
+# --- 0.3.0, batch 3 — the radio's short phrases, done at once without the model (a phrase whole, five words at most) --
+
+def test_are_you_there_is_answered_at_once_without_the_model():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["Jarvis, are you there?"])
+    radio.step()
+    assert parts["voice"].said == ["I'm here."] and parts["brain"].heard == []
+
+
+def test_repeat_says_the_last_thing_again():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["how's it going", "повтори"], Decision(say="All quiet."))
+    mic.reply(after_saying(parts, "All quiet."), silence(), voice(), voice())
+    radio.step()
+    assert parts["voice"].said == ["All quiet.", "All quiet."] and len(parts["brain"].heard) == 1
+
+
+def test_thanks_ends_the_talk():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["how's it going", "thanks", "never heard"], Decision(say="All quiet."))
+    mic.reply(after_saying(parts, "All quiet."), silence(), voice(), voice())
+    mic.reply(after_saying(parts, "Over."), silence(), voice(), voice())
+    radio.step()
+    assert parts["voice"].said == ["All quiet.", "Over."] and len(parts["brain"].heard) == 1
+
+
+def test_a_longer_phrase_with_those_words_goes_to_the_model():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["are you there with the backend logs"],
+                        Decision(say="Backend wrote no logs."))
+    radio.step()
+    assert parts["voice"].said == ["Backend wrote no logs."] and len(parts["brain"].heard) == 1
+
+
+def test_be_quiet_holds_walkies_own_news_for_an_hour_and_speak_again_lifts_it():
+    now = [1_800_000_000.0]
+    backend = Session(id="b1", title="Backend", last_text="All 42 tests pass.")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["be quiet", "можешь говорить"], clock=lambda: now[0])
+    radio.step()
+    assert parts["voice"].said == ["Okay, I'll keep quiet for an hour."]
+    parts["watchers"].events = [Event("done", backend, 400)]
+    radio.poll()
+    mic.feed(silence())
+    radio.step()
+    assert parts["voice"].said == ["Okay, I'll keep quiet for an hour."]  # held — and the brain knows it
+    assert ("", "Backend is done: All 42 tests pass.") in parts["brain"].remembered
+    mic.feed(wake_frame(), voice(), voice())
+    radio.step()  # «можешь говорить»
+    assert parts["voice"].said[-1] == "Okay, I'm talking again."
+    parts["watchers"].events = [Event("done", backend, 400)]
+    radio.poll()
+    mic.feed(silence())
+    radio.step()
+    assert parts["voice"].said[-1] == "Backend is done: All 42 tests pass."
+
+
+def test_go_on_says_the_rest_of_an_answer_you_cut():
+    mic, socket = FakeMic(wake_frame(), voice(), voice(), silence()), FakeStream()
+    talking = FakeSpeaker(slow=2.0, played_s=1.3, during=lambda: mic.feed(*[voice()] * 6))  # «The backend is» begun
+    radio, parts = answered(written("The backend is idle. Docs wait for you.", socket), speaker=talking, mic=mic)
+    radio.listener = FakeListener(["how's the backend?", "продолжай"])
+    radio.step()
+    assert parts["voice"].said == ["The backend is idle. Docs wait for you."]  # from the sentence it was cut in
+    assert len(parts["brain"].heard) == 1
+
+
+def test_be_quiet_closes_the_line():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["be quiet", "tell docs to push"], Decision(say="should not be reached"))
+    mic.reply(after_saying(parts, "Okay, I'll keep quiet for an hour."), silence(), voice(), voice())
+    radio.step()
+    assert parts["brain"].heard == []  # the next words, without the wake word, are not for walkie
+
+
+@pytest.mark.parametrize("words,said", [
+    ("Всё, спасибо!", "Over."), ("тихо", "Okay, I'll keep quiet for an hour."), ("Ты тут?", "I'm here."),
+    ("can you hear me", "I'm here."), ("say that again", "I haven't said anything yet."),
+    ("Повтори ещё раз", "I haven't said anything yet."), ("you can talk again", "Okay, I'm talking again."),
+    ("That’s all, thanks", "Over."), ("go on", "There's nothing left of it.")])
+def test_the_short_phrases_in_both_languages(words, said):
+    radio, _ = make(FakeMic(), [])
+    assert radio._local(words)[0] == said
+
+
+# --- 0.3.0, batch 3b — «stop / not that» right after a send stops the turn that text started (the radio's) ---
+
+def test_stop_right_after_a_send_stops_the_turn_that_text_started():
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["tell docs to push", "стой"], Decision(actions=[Action("send", "d1", "Docs", "push")]))
+    mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
+    radio.step()
+    assert [(a.kind, a.session) for a in parts["hands"].done] == [("send", "d1"), ("stop", "d1")]
+    assert len(parts["brain"].heard) == 1  # the model was not asked which session
+
+
+def test_stop_long_after_a_send_or_with_nothing_sent_goes_to_the_model():
+    now = [1_800_000_000.0]
+    radio, parts = make(FakeMic(), [], clock=lambda: now[0])
+    assert radio._local("stop") is None  # nothing sent
+    radio._sent_to = ("d1", "Docs", now[0] - 61)
+    assert radio._local("not that") is None and parts["hands"].done == []  # a minute later it is no undo
+    radio._sent_to = ("d1", "Docs", now[0] - 5)
+    radio._local("Не то!")
+    assert [(a.kind, a.session) for a in parts["hands"].done] == [("stop", "d1")]
+
+
+def test_a_send_that_did_not_go_is_no_undo_and_a_second_stop_is_none():
+    now = [1_800_000_000.0]
+    radio, parts = make(FakeMic(), [], clock=lambda: now[0])
+    radio._sent(Action("send", "d1", "Docs", "push"), "Docs isn't on the link — is the walkie-link plugin installed?")
+    assert radio._sent_to is None  # nothing went in: nothing to stop
+    radio._sent(Action("send", "d1", "Docs", "push"), "Sent to Docs.")
+    radio._local("стой")
+    assert radio._local("стой") is None and len(parts["hands"].done) == 1  # one undo per send
+
+
+def test_stop_right_after_a_dictated_text_stops_that_session():
+    waiting = Action("send", "d1", "Docs")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["send something to docs", "push it to main", "not that"],
+                        Decision(say="What should I tell Docs?", dictate=waiting))
+    mic.reply(after_saying(parts, "What should I tell Docs?"), silence(), voice(), voice())
+    mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
+    radio.step()
+    assert [(a.kind, a.session) for a in parts["hands"].done] == [("send", "d1"), ("stop", "d1")]
+
+
+# --- 0.3.0, batch 3b — «try again» within two minutes of a refusal for a passing reason repeats what was refused ---
+
+class FlakyHands(FakeHands):
+    """Hands that refuse the first action with ``first`` and do the rest."""
+
+    def __init__(self, first):
+        super().__init__()
+        self.first = first
+
+    def do(self, action, sessions):
+        self.done.append(action)
+        said, self.first = (self.first, None) if self.first else (f"Sent to {action.name}.", None)
+        return said
+
+
+def test_try_again_repeats_an_action_refused_for_a_passing_reason():
+    typing = "Codex: you're typing — I didn't take the keyboard."
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["tell codex to bump the image", "попробуй ещё раз"],
+                        Decision(actions=[Action("send", "x1", "Codex", "bump the image")]), hands=FlakyHands(typing))
+    mic.reply(after_saying(parts, typing), silence(), voice(), voice())
+    radio.step()
+    assert [(a.kind, a.text) for a in parts["hands"].done] == [("send", "bump the image")] * 2
+    assert parts["voice"].said[-1] == "Sent to Codex." and len(parts["brain"].heard) == 1
+
+
+def test_try_again_is_no_retry_of_what_failed_for_good_or_long_ago():
+    now = [1_800_000_000.0]
+    radio, parts = make(FakeMic(), [], clock=lambda: now[0])
+    assert radio._local("try again") is None  # nothing refused
+    send = Action("send", "d1", "Docs", "push")
+    radio._refusal(send, "tell docs to push", "Docs isn't on the link — is the walkie-link plugin installed?")
+    assert radio._local("try again") is None  # not a passing reason
+    radio._refusal(send, "tell docs to push", "VS Code: VS Code took it and said nothing.")
+    assert radio._local("try again") is None  # it may have gone through: never twice
+    radio._refusal(send, "tell docs to push", "VS Code: VS Code did not answer.")
+    now[0] += 121
+    assert radio._local("try again") is None and parts["hands"].done == []  # two minutes on: too late
+
+
+def test_try_again_once_per_refusal_and_again_after_a_new_one():
+    silent = "VS Code: VS Code did not answer."
+    hands = FlakyHands(silent)
+    radio, parts = make(FakeMic(), [], hands=hands)
+    send = Action("send", "d1", "Docs", "push")
+    radio._refusal(send, "tell docs to push", silent)
+    assert radio._local("try again") == (silent, False)  # refused again for a passing reason…
+    assert radio._local("try again") == ("Sent to Docs.", False)  # …so it may be tried once more
+    assert radio._local("try again") is None and len(hands.done) == 2  # done: a third «try again» sends nothing
+
+
+def test_try_again_repeats_a_dictated_text_that_was_refused():
+    typing = "Codex: you're typing — I didn't take the keyboard."
+    waiting = Action("send", "x1", "Codex")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["send something to codex", "bump the base image", "try again"],
+                        Decision(say="What should I tell Codex?", dictate=waiting), hands=FlakyHands(typing))
+    mic.reply(after_saying(parts, "What should I tell Codex?"), silence(), voice(), voice())
+    mic.reply(after_saying(parts, typing), silence(), voice(), voice())
+    radio.step()
+    assert [a.text for a in parts["hands"].done] == ["bump the base image"] * 2
+
+
+# --- 0.3.0, batch 3b — «read it word for word»: a session's last message as it is, in pieces; «next» for more ---
+
+LONG = " ".join(f"Step {n} of the deploy is done and checked against the staging logs." for n in range(1, 31))
+
+
+def test_read_word_for_word_reads_the_last_message_as_it_is_in_pieces():
+    docs = Session(id="d1", title="Docs", last_text=LONG, last_ts=1.0)
+    web = Session(id="w1", title="Web", last_text="Nothing here.", last_ts=1.0)
+    radio, parts = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    first, end = radio._local("прочитай дословно docs")
+    assert first.startswith("Step 1 of the deploy") and first.endswith("Say next for more.") and not end
+    assert 700 < len(first) <= 950
+    second, _ = radio._local("дальше")
+    assert second.startswith("Step ") and second != first
+    rest = [radio._local("next")[0] for _ in range(3)]  # the third piece, the end, then an ordinary «go on»
+    assert rest[1:] == ["That's the end of it.", "There's nothing left of it."] and parts["brain"].heard == []
+    assert not rest[0].endswith("Say next for more.")  # the last piece asks for nothing more
+    assert "".join(p.replace(" Say next for more.", " ") for p in [first, second, *rest[:-2]]).count("Step") == 30
+
+
+def test_word_for_word_says_a_path_by_its_file_name_and_asks_which_session():
+    docs = Session(id="d1", title="Docs", last_text=r"Changed `C:\walkie-demo\api\app.py` and /work/docs/api.md.")
+    web = Session(id="w1", title="Web", last_text="Done.")
+    radio, _ = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    assert radio._local("read it word for word docs") == ("Changed app.py and api.md.", False)
+    assert radio._local("read it word for word")[0].startswith("Which session?")  # two, none named
+
+
+def test_word_for_word_is_said_whole_not_cut_at_the_answers_limit():
+    docs = Session(id="d1", title="Docs", last_text=LONG)
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["прочитай дословно docs"], sessions=[docs])
+    radio.poll()
+    radio.step()
+    assert len(parts["voice"].said[0]) > 700  # an answer is cut near 400 characters; a piece read out is not
+
+
+def test_a_sentence_longer_than_a_piece_is_cut_at_a_space():
+    from walkie.radio import pieces
+    words = " ".join(["word"] * 500)  # 2499 characters, not one sentence's end
+    cut = pieces(words)
+    assert len(cut) == 3 and all(len(p) <= 900 for p in cut) and " ".join(cut) == words
+
+
+def test_word_for_word_with_no_name_reads_the_only_one_or_the_one_just_acted_on():
+    docs = Session(id="d1", title="Docs", last_text="Docs are pushed.")
+    radio, _ = make(FakeMic(), [], sessions=[docs])
+    radio.poll()
+    assert radio._local("read it word for word") == ("Docs are pushed.", False)  # the only one that said anything
+    web = Session(id="w1", title="Web", last_text="The button is blue now.")
+    radio, _ = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    radio._sent(Action("send", "w1", "Web", "make it blue"), "Sent to Web.")
+    assert radio._local("прочитай дословно") == ("The button is blue now.", False)  # the one just acted on
+
+
+def test_word_for_word_with_a_name_two_sessions_share_asks_which():
+    first = Session(id="a1", title="API docs", last_text="Docs written.")
+    second = Session(id="a2", title="API tests", last_text="Tests pass.")
+    radio, _ = make(FakeMic(), [], sessions=[first, second])
+    radio.poll()
+    assert radio._local("read it word for word api")[0].startswith("Which session?")  # never the first of two
+
+
+# --- 0.3.0, batch 3b — a short command after the name at the end of a longer phrase (the radio's) ---
+
+def test_a_short_command_after_the_name_at_the_end_of_a_long_phrase_is_done():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()),
+                        ["I was telling Bob about the release, Jarvis, are you there?"])
+    radio.step()
+    assert parts["voice"].said == ["I'm here."] and parts["brain"].heard == []
+
+
+def test_the_name_inside_a_text_is_no_call():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["tell docs that Jarvis says thanks"],
+                        Decision(say="Send that to Docs?"))
+    radio.step()
+    assert len(parts["brain"].heard) == 1  # «says thanks» after the name is no short command of walkie's
+
+
+def test_the_command_is_what_follows_the_last_call_of_the_name():
+    from walkie.radio import after_name
+    assert after_name("Jarvis, I told Bob about Jarvis. Jarvis, are you there?", "Jarvis") == ", are you there?"
+    assert after_name("tell docs to push", "Jarvis") == ""
+
+
+# --- 0.3.0, batch 3b — dictation: «take a note for docs» → «Go ahead.», a long phrase (2.5 s pause, up to 5 min) ---
+
+def test_dictate_to_a_session_takes_a_long_phrase_and_sends_it_whole():
+    docs = Session(id="d1", title="Docs", last_text="Ready.")
+    mic = FakeMic(wake_frame(), voice(), voice())
+    radio, parts = make(mic, ["запоминай текст для docs", "first point. second point. third point.", "thanks"],
+                        sessions=[docs])
+    radio.poll()
+    mic.reply(after_saying(parts, "Go ahead."), silence(), voice(), voice())
+    mic.reply(after_saying(parts, "Sent to Docs."), silence(), voice(), voice())
+    radio.step()
+    assert parts["voice"].said[0] == "Go ahead." and parts["brain"].heard == []
+    assert [(a.session, a.text) for a in parts["hands"].done] == [("d1", "first point. second point. third point.")]
+    # the dictation has a long pause; the phrase after it the usual one again
+    assert parts["listener"].silences == [None, radio_module.DICTATION_SILENCE_S, None]
+
+
+def test_the_listener_is_made_with_the_pause_asked_for():
+    from types import SimpleNamespace
+
+    from walkie.stt import SILENCE_S, make_listener
+    config = SimpleNamespace(elevenlabs_key="k", stt_model="scribe_v3_live", language="")
+    assert make_listener(config, [], 2.5)._silence == 2.5 and make_listener(config, [])._silence == SILENCE_S
+
+
+def test_dictate_with_no_session_to_tell_asks_which():
+    docs, web = Session(id="d1", title="Docs", last_text="x"), Session(id="w1", title="Web", last_text="y")
+    radio, _ = make(FakeMic(), [], sessions=[docs, web])
+    radio.poll()
+    assert radio._local("take a note")[0].startswith("For which session?") and radio._dictating is None
+
+
+class Committing(FakeListener):
+    """Long speech: no text until the radio closes the phrase (commit); when it did is kept."""
+
+    def __init__(self, phrases):
+        super().__init__(phrases)
+        self.committed_after = None
+        self.opened = 0.0
+
+    def __call__(self, keyterms, silence_s=None):
+        self.opened = time.monotonic()
+        return super().__call__(keyterms, silence_s)
+
+    def result(self):
+        return super().result() if self.committed_after is not None else None
+
+    def commit(self):
+        self.committed_after = time.monotonic() - self.opened
+
+
+def test_a_dictation_is_closed_later_than_a_phrase(monkeypatch):
+    monkeypatch.setattr(radio_module, "MAX_DICTATION_S", 1.2)  # MAX_PHRASE_S is 0.5 here (the quick fixture)
+    radio, parts = make(FakeMic(voice(), voice()), [])
+    radio.listener = slow = Committing(["a long dictation"])
+    radio._long_phrase = True
+    assert radio.listen(5.0, ack=False) == "a long dictation"
+    assert slow.committed_after >= 1.1  # not at a phrase's 0.5 s
+
+
+# --- 0.3.0, batch 4 — «close file access» by voice, without the model; there is no opening it by voice ---
+
+class FakeLookup:
+    def __init__(self):
+        self.closed = 0
+
+    def close_files(self):
+        self.closed += 1
+
+    def files_open(self):
+        return not self.closed
+
+
+def test_close_file_access_by_voice_without_the_model():
+    lookup = FakeLookup()
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["закрой доступ к файлам"], lookup=lookup)
+    radio.step()
+    assert lookup.closed == 1 and parts["brain"].heard == []
+    assert parts["voice"].said == [radio_module.FILES_OFF_SAID]
+
+
+def test_there_is_no_opening_file_access_by_voice():
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    assert radio._local("открой доступ к файлам") is None and radio._local("turn file access on") is None
+
+
+def test_the_radio_closes_the_brains_own_lookup():
+    # one lookup, the brain's: what the voice closes is what the brain reads files through (__main__.build)
+    lookup = FakeLookup()
+    radio, parts = make(FakeMic(), [])
+    parts["brain"].lookup = lookup
+    radio = Radio(**parts, open_line_s=0.3)
+    radio._local("close file access")
+    assert lookup.closed == 1
+
+
+# --- 0.3.0, batch 4 — «think on Sonnet»: walkie's own brain on another model, without asking the model ---
+
+class Moving(FakeBrain):
+    def __init__(self, *decisions):
+        super().__init__(*decisions)
+        self.used = []
+
+    def use(self, model):
+        self.used.append(model)
+        return f"Now I think on {model.capitalize()}."
+
+
+def test_think_on_a_model_moves_the_brain_without_asking_it():
+    # a phrase, not a tool of the model's: a brain on a model that does not answer (one your plan lacks) could not
+    # be asked to move back
+    radio, parts = make(FakeMic(), [])
+    parts["brain"] = Moving()
+    radio = Radio(**parts, open_line_s=0.3)
+    for said, model in (("think on sonnet", "sonnet"), ("Think on Opus, please.", "opus"),
+                        ("switch your brain to haiku", "haiku"), ("думай на соннете", "sonnet"),
+                        ("переключись на опус", "opus"), ("смени свою модель на хайку", "haiku"),
+                        ("think on fable", "fable")):
+        assert radio._local(said) == (f"Now I think on {model.capitalize()}.", False), said
+    assert parts["brain"].used == ["sonnet", "opus", "haiku", "sonnet", "opus", "haiku", "fable"]
+    for other in ("put the backend on sonnet", "i think the backend should be on sonnet", "think about sonnet",
+                  "switch to sonnet"):
+        assert radio._local(other) is None, other  # a session's model, or no order: the model's to work out
+
+
+def test_think_on_is_said_and_remembered_and_a_brain_that_cant_move_says_so():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), ["думай на соннете"])
+    parts["brain"] = Moving()
+    radio = Radio(**parts, open_line_s=0.3)
+    radio.step()
+    assert parts["brain"].used == ["sonnet"] and parts["brain"].heard == []
+    assert parts["voice"].said == ["Now I think on Sonnet."]
+    assert ("думай на соннете", "Now I think on Sonnet.") in parts["brain"].remembered
+    plain, _ = make(FakeMic(), [])  # a brain of your own with no use()
+    assert plain._local("think on sonnet") == ("I can't change my own model here.", False)
+
+
+# --- 0.3.0, batch 5 — the language a phrase was heard in goes to the brain with it ---
+
+def test_the_brain_is_told_the_language_a_phrase_was_heard_in():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), [])
+    parts["listener"] = FakeListener(["simamisha backend"], language="sw")
+    radio = Radio(**parts, open_line_s=0.3)
+    radio.step()
+    assert parts["brain"].heard[0][0] == "simamisha backend" and parts["brain"].views[0].language == "sw"
+
+
+@pytest.mark.parametrize("said, answer", [
+    ("¿Estás ahí?", "I'm here."), ("silencio", "Okay, I'll keep quiet for an hour."), ("eso es todo", "Over."),
+    ("cierra el acceso a los archivos", radio_module.FILES_OFF_SAID), ("repite", "I haven't said anything yet."),
+])
+def test_spanish_short_phrases_are_done_without_the_model(said, answer):
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    assert radio._local(said)[0] == answer, said
+
+
+def test_spanish_moves_the_brain_too():
+    radio, parts = make(FakeMic(), [])
+    parts["brain"] = Moving()
+    radio = Radio(**parts, open_line_s=0.3)
+    assert radio._local("piensa con sonnet") == ("Now I think on Sonnet.", False)
+
+
+@pytest.mark.parametrize("said, answer", [
+    ("bist du da?", "I'm here."), ("tu es là ?", "I'm here."), ("tá aí?", "I'm here."), ("ci sei?", "I'm here."),
+    ("ти тут?", "I'm here."), ("jesteś tam?", "I'm here."), ("orada mısın?", "I'm here."),
+    ("có nghe không?", "I'm here."), ("kamu dengar?", "I'm here."),
+    ("danke", "Over."), ("merci", "Over."), ("obrigado", "Over."), ("grazie", "Over."), ("дякую", "Over."),
+    ("dziękuję", "Over."), ("teşekkürler", "Over."), ("cảm ơn", "Over."), ("terima kasih", "Over."),
+    ("sei still", "Okay, I'll keep quiet for an hour."), ("im lặng", "Okay, I'll keep quiet for an hour."),
+])
+def test_every_languages_short_phrases_are_done_without_the_model(said, answer):
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    assert radio._local(said)[0] == answer, said
+
+
+# --- 0.3.0, the radio's senior: what it is busy with reaches the brain; closed file access holds it too ---
+
+def test_the_brain_sees_what_the_senior_is_busy_with():
+    class Busy(FakeSenior):
+        def status(self):
+            return "The senior is thinking about «what's left?» — for 2 minutes now."
+
+    radio, _ = make(FakeMic(), [], senior=Busy())
+    assert radio.view().senior == "The senior is thinking about «what's left?» — for 2 minutes now."
+    plain, _ = make(FakeMic(), [], senior=FakeSenior())  # a senior of your own with no status: nothing told
+    assert plain.view().senior == ""
+
+
+def test_with_file_access_closed_the_senior_reads_the_sessions_transcripts_only():
+    api = Session(id="b1", title="Backend", cwd="/work/api", path="/home/you/.claude/projects/api/b1.jsonl")
+    senior, lookup = FakeSenior(), FakeLookup()
+    radio, _ = make(FakeMic(), [], sessions=[api], senior=senior, lookup=lookup, senior_dirs=("/work/shared",))
+    radio.sessions = [api]
+    radio.ask_senior("what's left?")
+    assert set(senior.folders[0]) == {Path("/work/api"), Path("/home/you/.claude/projects/api"), Path("/work/shared")}
+    lookup.close_files()
+    radio.ask_senior("what's left now?")
+    assert senior.folders[1] == [Path("/home/you/.claude/projects/api")]  # no project, no folder of yours
+
+
+def test_the_radio_tells_its_state_for_walkie_status():
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    radio.sessions = [Session(id="b1", title="Backend")]
+    assert radio.state() == {"sessions": 1, "files": True, "brain": "", "quiet_min": 0}
+    radio._local("be quiet")
+    radio._local("close file access")
+    assert radio.state()["quiet_min"] == 60 and radio.state()["files"] is False
+
+
+def test_the_brain_sees_what_you_asked_each_session():
+    class Remembering(FakeHands):
+        class errands:  # noqa: N801 - walkie.errands.Errands as the hands hold it
+            @staticmethod
+            def recent():
+                return {"b1": [(1.0, "pick a laptop")]}
+
+    radio, _ = make(FakeMic(), [], hands=Remembering())
+    assert radio.view().errands == {"b1": [(1.0, "pick a laptop")]}
+    plain, _ = make(FakeMic(), [])
+    assert plain.view().errands == {}
+
+
+# --- 0.3.0: a finished turn told in a sentence of its own (the radio's retelling, Haiku) ---
+
+class FakeTeller:
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def ask(self, title, text):
+        self.asked.append((title, text))
+        return self.answer
+
+
+def told_news(radio, wait_s=2.0):
+    end = time.monotonic() + wait_s
+    while not radio._news and time.monotonic() < end:
+        time.sleep(0.01)
+
+
+def test_a_finished_turn_is_told_in_a_sentence_of_the_tellers():
+    backend = Session(id="b1", title="Backend", last_text="I've completed the task. Here is what changed: …")
+    teller = FakeTeller("All 42 tests pass and it pushed to main.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("done", backend, 400)], teller=teller)
+    radio.poll()
+    told_news(radio)
+    radio.step()
+    assert parts["voice"].said == ["Backend is done: All 42 tests pass and it pushed to main."]
+    assert teller.asked == [("Backend", backend.last_text)]
+
+
+def test_without_the_tellers_answer_a_turn_is_told_by_its_first_words():
+    backend = Session(id="b1", title="Backend", last_text="All 42 tests pass. Coverage is 91%.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("done", backend, 400)],
+                        teller=FakeTeller(None))
+    radio.poll()
+    told_news(radio)
+    radio.step()
+    assert parts["voice"].said == ["Backend is done: All 42 tests pass."]
+    waiting = Session(id="d1", title="Docs", last_text="Push them to main?")
+    teller = FakeTeller("Docs wants a push.")
+    radio, parts = make(FakeMic(silence(), silence()), [], events=[Event("waiting", waiting, 30)], teller=teller)
+    radio.poll()
+    radio.step()
+    assert parts["voice"].said == ["Docs is waiting for you: Push them to main?"] and teller.asked == []  # its question, as asked
+
+
+def test_walkie_says_its_own_phrases_in_the_language_you_speak():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), [])
+    parts["listener"] = FakeListener(["тут"], language="ru")
+    radio = Radio(**parts, open_line_s=0.3, language="en")  # set to English, heard in Russian: Russian
+    radio.step()
+    assert parts["voice"].said == ["На связи."]
+    english, parts = make(FakeMic(), [])
+    english.say("Sent to Backend.")
+    assert parts["voice"].said == ["Sent to Backend."]  # nothing set, nothing heard: English
+    russian, parts = make(FakeMic(), [], language="ru")
+    russian.say("Sent to Backend.")
+    assert parts["voice"].said == ["Отправил в Backend."]  # WALKIE_LANGUAGE=ru before a word is heard
+    russian.say(russian.ack)  # «Слушаю.» is no answer «repeat» says again
+    assert parts["voice"].said[-1] == "Слушаю." and russian._last_said == "Отправил в Backend."
+

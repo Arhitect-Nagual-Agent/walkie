@@ -148,6 +148,17 @@ async function run($: EngineInterface, link: Link, command: Command): Promise<vo
     } else {
       await done(settled === '', settled === '' ? 'started' : settled)
     }
+  } else if (command.kind === 'fill') {
+    // «type it in, I'll send it myself» (0.3.0, the radio's type): into the prompt box as a draft — never sent. What
+    // you had typed there stays, before it.
+    const box = await $.prompt.read().catch(() => ({ text: '', cursor: 0 }))
+    const draft = box.text.trim() !== ''
+    const text = draft && !/\s$/.test(box.text) ? ` ${command.text}` : command.text
+    const put = await $.prompt.fill({ text, mode: draft ? 'append' : 'replace' }).then(
+      filled => (filled.isFilled ? '' : filled.refusal || 'its prompt box did not take it'),
+      why,
+    )
+    await done(put === '', put === '' ? 'filled' : put)
   } else {
     await done(false, `unknown command: ${command.kind}`)
   }

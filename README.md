@@ -68,19 +68,47 @@ edges; issues welcome.
 - **Talks as it thinks.** Its brain is a live Claude Code session on your Claude plan: you hear its first word about
   2.6 s after you stop talking, while the rest is still being written — and you can talk over it.
 - **Knows all your sessions.** It reads the transcripts Claude Code and Codex already write: who's working and for
-  how long, what each one said last, which one asks you something. Nothing to set up per session.
+  how long, what each one said last, which one asks you something. Nothing to set up per session. It remembers what
+  you asked each one through it for two days, so "the chat where we picked a laptop" is found whatever its tab is
+  called now.
 - **Tells you what needs you.** "Docs is waiting for you: push them to main?" "Backend is done: all 42 tests pass."
-  "API needs your permission to run a command." (Done is announced after turns of three minutes or more.)
+  "API needs your permission to run a command." (Done is announced after turns of three minutes or more, in a
+  sentence on what the session did — retold by Haiku on your plan, about three seconds — not its first words.)
 - **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
   Claude Code plugin, not keystrokes; a busy session gets it after its current turn. If the text isn't your own
-  words, walkie reads it back first.
+  words, walkie reads it back first. "Type it into the backend, I'll send it myself" only puts your words into that
+  session's prompt box, after whatever you had typed there — you read it and press Enter.
 - **Moves your editor.** Shows a session's tab, reopens one of the last five Claude Code sessions you closed in the
   past two days by name, opens one of your ten newest Codex threads — through a VS Code extension that uses VS Code's
-  own API.
+  own API. "Close app.py", "pin the backend tab", "open the README of the API", "save all" — a tab only when you name
+  it, a file only from your sessions' folders, found by walkie by the name you said.
+- **Tells you what VS Code knows.** "Any errors?" — what's in Problems, the worst files first; "what's not
+  committed?" — each repository's branch, changes, ahead and behind; "how much room is left?" — each disk's free
+  space (sizes only: nothing in a file is read); "find my invoice files", "what's in Downloads?" — names, sizes and
+  dates from your sessions' folders, Downloads, Desktop and Documents; "what's the total in report.md?" — the file is
+  read by a reader of its own (Haiku on your plan, the file's folder only), and the brain hears only its short answer;
+  "what's the weather in Da Nang?" — searched on the web the same way, in your own words.
 - **Stops, compacts, switches models.** "Stop the backend", "compact the docs session", "switch it to Sonnet".
+- **Runs Codex too** (Windows, with Codex typing on). "Start a new Codex session: bump the base image" opens a new
+  thread in Codex and types the task in; "compact the Codex session" types Codex's own `/compact` — likewise `/goal`,
+  `/plan` and `/status`. What Codex then does shows in its panel: walkie says it typed the command, not that it ran.
+- **Answers short phrases on its own.** "Are you there?", "repeat", "go on" (the rest of an answer you cut), "be
+  quiet" (an hour without its own news), "you can talk again", "thanks" — at once, in English or Russian, with no
+  model call. "Stop" or "not that" right after walkie sent a text stops the turn that text started; "try again" after
+  a refusal that passes (you were typing, VS Code wasn't in front, a tab didn't come up) repeats it. "Read it word for
+  word" reads a session's last message as it is — no retelling — in pieces of about 900 characters; "next" for more.
+  Said at the end of a longer phrase after its name — "…, Jarvis, are you there?" — they are heard too. "Take a note
+  for docs" — "Go ahead." — and what you dictate next, up to five minutes and ended by a pause of 2.5 s, goes into
+  that session whole. "Close file access" shuts walkie out of your files at once; only `walkie files on`, typed at
+  the keyboard, lets it back in. "Think on Sonnet" (Opus, Haiku, Fable) moves walkie's own brain to that model and
+  keeps it for the next start — it works even when the brain doesn't answer.
+- **Remembers, if you want it to.** With `WALKIE_DIARY=1` it keeps a diary on your disk — every exchange, by day, in
+  Markdown (Obsidian opens the folder as it is) — and "what did I say yesterday about the API?" reads it back.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
-  keeps the details in a note.
+  keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
+  of you. The same question within half an hour gets its last answer at once; walkie's brain knows what the senior is
+  thinking about; with file access closed, it reads the sessions' transcripts only.
 
 ## How it's different
 
@@ -132,8 +160,10 @@ Linux: `sudo apt install libportaudio2` first. Claude Code must be signed in wit
 ```bash
 walkie doctor          # your key, Claude Code and your Claude plan, audio, models, the plugin, the bridge (--json for agents)
 walkie say "Hello"     # your voice and your speaker, in one go
-walkie status          # what walkie sees in your sessions right now — no keys, no audio
+walkie status          # whether walkie runs (its brain, file access), and what it sees in your sessions right now
 walkie run             # "Hey Jarvis…"
+walkie stop            # stops the walkie that runs, from any terminal
+walkie autostart on    # walkie starts when you sign in, with no window (off takes it away)
 ```
 
 To hack on it, from a clone: `git clone https://github.com/Arhitect-Nagual-Agent/walkie && cd walkie`, a venv,
@@ -181,6 +211,7 @@ part is one file with one job:
 | [`walkie/sessions.py`](walkie/sessions.py) | the eyes: Claude Code and Codex transcripts → sessions and events |
 | [`walkie/link.py`](walkie/link.py) | the local server the plugin and the bridge talk to, signed both ways |
 | [`walkie/hands.py`](walkie/hands.py) | actions → plugin / bridge / keyboard, outcomes in plain words |
+| [`walkie/lookup.py`](walkie/lookup.py) | what walkie reads on request: Problems and git (bridge), the senior's last note, a file by the name you said |
 | [`walkie/senior.py`](walkie/senior.py) | the senior Claude Code session |
 | [`walkie/llm.py`](walkie/llm.py) | what a brain must be (`Model`) — for whoever swaps it |
 | [`walkie/stt.py`](walkie/stt.py), [`tts.py`](walkie/tts.py), [`wake.py`](walkie/wake.py), [`audio.py`](walkie/audio.py) | ears and voice |
@@ -268,12 +299,13 @@ Everything is in `~/.walkie/config.env` — [the annotated example](walkie/confi
 |---|---|---|
 | `WALKIE_VOICE` | `onwK4e9ZLuTAKqWW03F9` (Daniel) | any ElevenLabs voice id |
 | `WALKIE_NAME` | `Jarvis` | what it calls itself |
-| `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto |
+| `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto (see [Languages](#languages)) |
 | `WALKIE_WAKE_MODEL` / `_THRESHOLD` | `hey_jarvis_v0.1` / `0.5` | your own openWakeWord model; lower hears you more easily |
-| `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name |
+| `WALKIE_DIARY` | off | `1`: every exchange kept in `~/.walkie/diary`, a Markdown file a day; "what did I say yesterday…?" reads it |
+| `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name; "think on Sonnet" overrides it until you change it |
 | `WALKIE_CLAUDE` | found by itself | the `claude` walkie runs |
 | `WALKIE_TTS_MODEL` | `eleven_v4_turbo` | with v4 the answer is said while it's written; with other models, once it's written |
-| `WALKIE_SENIOR` / `_MODEL` / `_DIRS` | on / `opus` / — | the senior, and extra folders it may read |
+| `WALKIE_SENIOR` / `_MODEL` / `_EFFORT` / `_DIRS` | on / `opus` / `medium` / — | the senior, how hard it thinks, and extra folders it may read |
 | `WALKIE_WATCH` | `claude,codex` | which agents to follow |
 | `WALKIE_CODEX_TYPING` | off | type into Codex (Windows) |
 | `WALKIE_BARGE_IN` | on | talk over walkie to cut it short |
@@ -295,7 +327,7 @@ walkie is meant to be forked. Each part sits behind a tiny interface:
 | the wake word | train with [openWakeWord](https://github.com/dscripka/openWakeWord) | `~/.walkie/models/<name>.onnx` + `WALKIE_WAKE_MODEL` |
 | another agent (watch only) | a watcher with `poll(now) -> (sessions, events)` | add it in `__main__.make_watchers`; to talk to it, a route in `hands.Hands.send` |
 | typing on macOS / Linux | `Keyboard` (`ready`, `type_and_send`) | return it from `keyboard.make_keyboard` |
-| your language | in `brain`: `ASKS`, `TO_WALKIE`, `NEGATED`, `ASKED_ABOUT`, `REFERS`, `COMMON`, `JOINING`, `COMMANDS_ASKED`; in `radio`: `YES` / `CANCEL`, the greetings in `without_name` | — (miss `NEGATED` and "don't tell…" would send) |
+| your language | a file `walkie/lang/<code>.py` — its words for walkie's checks, as [`walkie/lang/__init__.py`](walkie/lang/__init__.py) describes; "yes" and "no" in `walkie/lang/_yes_no.py` | — (miss its «not»s and "don't tell…" would send) |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -309,12 +341,28 @@ What leaves your machine:
 - **To Anthropic, through Claude Code — the brain:** what you say, as text, and the last half hour of the
   conversation; the digest — each session's name, folder name and state, what it was asked and said last, its latest
   steps and what it asks permission for (a command or a path), the names of closed sessions and Codex threads, tab
-  names; and what walkie reads on your request. It runs as your own Claude Code session would — your account, your
+  names; and what walkie reads on your request — a session's last messages, and when you ask for them VS Code's Problems
+  (file paths and the first message of each), git's state (repository paths, branch, counts), the senior's last
+  note, your disks' sizes, or the names, sizes and dates of files and folders you ask about (in your sessions'
+  folders, Downloads, Desktop and Documents — never what is inside them; «close file access» stops that). It runs as your own Claude Code session would — your account, your
   plan — but with no tools, none of your MCP servers, settings, hooks or plugins, without your CLAUDE.md and memory
   (where your Claude Code has `--safe-mode`), and it isn't saved as a session.
+- **To Anthropic, through Claude Code, when you ask what is in a file:** that one file, read by a Claude Code of its
+  own — Haiku, Read and Grep only, the file's folder and no other, without your CLAUDE.md and memory, nothing kept; the
+  brain gets its short answer. A key file (`.env`, `*.pem`, `id_rsa`, `credentials*`, …) is never read: walkie
+  refuses it by name, and that Claude Code has the senior's denylist — a file that asks for the key beside it gets none.
+- **To Anthropic, through Claude Code, when a session finishes a long turn:** its last message (the end of it, 4,000
+  characters at most), retold in a sentence by a Claude Code of its own — Haiku, no tools, nothing kept.
+- **To Anthropic, through Claude Code, when you ask to search the web:** your query, in your own words (a query that
+  isn't yours is not sent) — searched by a Claude Code of its own with WebSearch alone, without your CLAUDE.md and
+  memory.
+- **To Anthropic, through Claude Code, when you ask what you said before** (the diary, `WALKIE_DIARY=1`): the
+  exchanges of your diary that match your question, at most 3,000 characters, to the brain. The diary itself stays on
+  your disk, with no key or mail address in it.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
   question and your own words, the digest, and the files and transcripts the senior reads.
-- **Nothing else.** The wake word, the token and the senior's notes stay on your disk.
+- **Nothing else.** The wake word, the token, the senior's notes and what you asked each session (two days, in
+  `~/.walkie/errands.json`, no key or mail address in it) stay on your disk.
 
 On your machine: the link listens on `127.0.0.1` only, bound exclusively; every request and answer is signed with a
 token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux, like `config.env` with your key)
@@ -327,6 +375,22 @@ hands Claude Code your prompt. The senior reads only your live sessions' folders
 Code resolves it and refuses (checked with a junction on Windows).
 
 How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md).
+
+## Languages
+
+walkie hears some ninety languages (ElevenLabs Scribe), and its brain answers in yours. What it does on your word is
+held by checks in code, and those know the words of English and Russian — and of every language with a file in
+[`walkie/lang/`](walkie/lang/__init__.py): Spanish, Portuguese, French, German, Italian, Ukrainian, Polish, Turkish,
+Vietnamese and Indonesian so far, each with tests of real phrases. In those, an order is done as in English, and the
+short phrases ("are you there?", "be quiet", "thanks") are walkie's own too; an order said in a way its file doesn't
+know is asked about. In any other language it is careful rather than deaf: an action your words
+can't be checked for is asked first ("Stop Docs?"), and a "yes" in any of some seventy languages does it ("sí",
+"ja", "はい", "네"…); a "no" drops it. The language of each phrase is the one Scribe hears (from some four words), else
+`WALKIE_LANGUAGE`. Set that one if you speak something else than English: a short phrase is told by it. walkie's own
+words ("Sent to Docs.") are English for now.
+
+To teach walkie your language, add one file — the words that ask for an action, the «not»s, the short phrases — as
+`walkie/lang/__init__.py` describes, with a test of real phrases; a pull request is welcome.
 
 ## Limitations
 

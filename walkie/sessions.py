@@ -436,7 +436,7 @@ class CodexWatcher:
         self._order: list[tuple[str, str]] = []
 
     def poll(self, now: float) -> tuple[list[Session], list[Event]]:
-        path = self._thread()
+        path = self._thread(now)
         if path is None:
             return [], []
         try:
@@ -476,21 +476,22 @@ class CodexWatcher:
         self._chosen = path
         return True
 
-    def _thread(self) -> Path | None:
+    def _thread(self, now: float) -> Path | None:
         if self._chosen is not None and self._chosen.exists():
             return self._chosen
-        for path in sorted(self._rollouts(), key=_mtime, reverse=True):
+        for path in sorted(self._rollouts(now=now), key=_mtime, reverse=True):
             if self._is_yours(path):
                 return path
         return None
 
-    def _rollouts(self, days: int | None = CODEX_RECENT_DAYS) -> list[Path]:
-        """The rollout files of the last ``days`` days' folders (``sessions/YYYY/MM/DD``), or of all of them."""
+    def _rollouts(self, days: int | None = CODEX_RECENT_DAYS, now: float | None = None) -> list[Path]:
+        """The rollout files of the ``days`` days' folders (``sessions/YYYY/MM/DD``) up to ``now`` — the time the
+        watcher is asked at, not the clock on the wall — or of all of them."""
         root = self.home / "sessions"
         if days is None:
             folders = [Path(dirpath) for dirpath, _, _ in os.walk(root)]
         else:
-            now = time.time()
+            now = time.time() if now is None else now
             dates = {time.strftime("%Y/%m/%d", clock(now - day * 86400)) for day in range(days)
                      for clock in (time.localtime, time.gmtime)}
             folders = [root / date for date in sorted(dates)]

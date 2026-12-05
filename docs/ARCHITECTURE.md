@@ -24,6 +24,10 @@ idle ──wake word──▶ listen(8 s, "Yes?" after 0.8 s of silence) — the
                   forced? ── a plain "yes" to walkie's own question, or the text dictated for X ──▶ hands
                         │ no
                         ▼
+                  local? ── a short phrase, whole: "are you there?", "repeat", "go on", "be quiet",
+                        │   "you can talk again", "thanks" — said at once, no model (0.3.0)
+                        │ no
+                        ▼
                   think (brain: words as it writes them, or a JSON of actions; a read, another, then words)
                         │ Decision(stream or say, actions, confirm, dictate)
                         ▼
@@ -42,6 +46,35 @@ is said. "I couldn't hear that" is only for a recognition that failed.
 A question walkie asked ("Send that to Docs?", "What should I tell Docs?") lives only in its own conversation. A
 "yes" counts only when it is the whole answer — yes-words and polite words: "okay never mind" or "yes and tell docs
 too" is not a yes.
+
+The short phrases walkie does itself (`radio.LOCAL`, English and Russian, "ё" read as "е") count only as the whole
+phrase — "are you there with the backend logs" goes to the model. "Repeat" says the last thing walkie said (not "Yes?"
+or "One sec."); "go on" says an answer you cut from the sentence you cut it in (`Speech.rest`), worked out only when
+asked; "be quiet" closes the line and holds walkie's own news for an hour — the brain still gets it — until "you can
+talk again"; "thanks", "that's all", "bye" end the talk with "Over." "Stop", "wait", "not that", "стой", "не то"
+within 60 s of a text that went into a session (sent or dictated — not one that failed) stop the turn it started in
+that very session, once; at any other time they go to the model. "Try again" / "попробуй ещё раз" within 2 min of an
+action refused for a reason that passes (`radio.TRANSIENT`: you were typing, VS Code was not in front or did not
+answer, a tab did not come up, the session did not take it) repeats that action — once per refusal; never after "took
+it and said nothing", which may have gone through. "Ещё раз" alone still means "send the same text again".
+"Read it word for word [name]" / "прочитай дословно [name]" reads a session's last message as it is (no model, no
+retelling; markdown and link addresses out, a path by its file name), in pieces of about 900 characters cut at a
+sentence's end, each said whole (an answer is cut near 400); "next" / "дальше" says the next piece, then "That's the
+end of it." The session: the one named (a name two share is asked about), else the one just acted on, else the only
+one that said anything. A longer phrase with walkie's name inside is read for one of these after the name's last call
+("I was telling Bob about it, Jarvis, are you there?"); anything else after the name ("tell docs that Jarvis says
+thanks") goes to the model as before. "Take a note [for name]" / "запоминай текст [для name]" answers "Go ahead." and
+makes the next phrase a dictation: speech-to-text ends it at a pause of 2.5 s, not 0.8 (`DICTATION_SILENCE_S`), and
+walkie closes it at 5 minutes, not 60 s (`MAX_DICTATION_S`); the text then goes into the session whole, as an answer to
+"What should I tell X?" does — and "stop" within a minute stops it. The phrase after it is an ordinary one again.
+"Close file access" / "закрой доступ к файлам" leaves `~/.walkie/files.off` (`walkie.lookup`, the one the brain reads
+files through — the radio takes the brain's); while it is there no file is looked for or opened, whatever asks. No
+phrase opens it: only `walkie files on` at the keyboard — so no text a session or a model says can.
+"Think on Sonnet" / "думай на Соннете" / "переключись на Опус" (and Haiku, Fable) moves walkie's own brain: the live
+session is let go and one on that model started at once, told the talk so far (`LiveClaude.use`); the choice is kept
+in `~/.walkie/brain.json` with the `WALKIE_BRAIN_MODEL` of that moment, and wins at the next start while that setting
+is the same — a setting changed since is the newer word. A phrase, not a tool of the model's: a brain on a model your
+plan lacks could not be asked to move back.
 
 News (a session finished a turn of 3 minutes or more, asks you something, needs a permission, dropped a queued task)
 is said only when idle and quiet, one piece at a time, with an 8 s line open for your answer; the rest wait, up to
@@ -116,11 +149,21 @@ The checks held in code (`brain.Brain._decision`), keyword-based and failing clo
 |---|---|---|
 | `send_task` | a send word aimed at a session (`asks("send")`: not negated, not asked about — "did you tell…?" —, not "tell me…", not a Russian past tense) — every word of the text yours (`yours`) — and the text keeps at least half of what you dictated for the session (`cut_short`) | "Send that to X?" — or, when the text isn't yours, "Send to X: «…»?"; when it keeps too little, "Send all of it?" with your whole dictation |
 | `send_task` with no text | a send word and the session named | "What should I tell X?"; your next phrase is the text — otherwise "To pass something on to X, say «tell X» and what." |
+| `type_text` (and a `send_task` when your words say "I'll send it myself", "don't send", "сам отправлю") | a typing word (`asks("type")`: "type / insert / вставь / набери…"), the session named, the text made of your words | refused; not your words or not named: "Type «…» into X?"; the plugin's `$.prompt.fill` puts it into the box after your draft — nothing is submitted; Codex: typed with no Enter |
 | `new_session` | "new / start…" — and the text made of your words | refused / read back |
 | `ask_senior` | "senior" — and the question made of your words | "Ask the senior: «…»?" |
 | `stop_session` | "stop / abort / cancel…", the session named | refused; another session than the one named: "Stop X?" |
 | `slash_command` | its own words (`COMMANDS_ASKED`: "compact", "switch … to sonnet"…), not negated, not asked about | refused; `/clear` and `/goal` always ask first; arguments not made of your words are read back |
 | `send_task` to Codex | `WALKIE_CODEX_TYPING=1` (Windows) | "I can't type into Codex on this system." |
+| `close_tab`, `pin_tab`, `unpin_tab` | "close / закрой…", "pin / закрепи…", "unpin / открепи…" — not negated, not asked about — and a word of the tab's label | refused; the tab not named: "Close X?" |
+| `save_all` | "save / сохрани…" | refused |
+| `open_file` | "open / show / открой…" and the file's name made of your words | refused; the path is walkie's own — found in the live sessions' folders (`walkie/lookup.py`: four levels down, no hidden folders, dependencies or builds), never a model's; two files of that name: "Which one?" |
+| `open_senior_note` | "open" and "senior" | refused |
+| `recall` | nothing — your own past words, on your disk (`walkie.diary`, `WALKIE_DIARY=1`): the best match and the newest first, a day you name («yesterday», «вчера») or the last seven | it comes back as data; with no diary the model is told it is off |
+| `web_search` | every word of the query yours (`yours`): it leaves for the web | not searched — the model is told so; a session's text can't send its words out this way |
+| `vscode_problems`, `vscode_git`, `read_senior`, `disk_space`, `find_files`, `list_folder`, `read_file` | nothing — they only read (files: names, sizes, dates — in the sessions' folders, Downloads, Desktop, Documents; never what is inside; `read_file`: one text file, found by walkie, read by `walkie.reader` — a `claude -p` of its own on Haiku, Read and Grep, the file's folder only, the senior's denylist, `--safe-mode` where listed, nothing kept; never a key file — the brain gets its short answer; nothing while file access is closed) | their text comes back as data, like a session's last messages, and the model answers it |
+
+A dot inside a word — "app.py", "api.md" — ends no sentence for these checks: "is app.py open?" asks about it.
 
 ## The link (walkie/link.py)
 
@@ -155,8 +198,12 @@ A command nobody takes within the timeout is withdrawn, so it can't arrive later
 **Bridge side:** `GET /bridge/next?wait=25` is held until there's a command; `POST /bridge/hello`, `/bridge/tabs`,
 `/bridge/result`, `/bridge/bye`. The window that came in front last is the one walkie steers. The allowlist
 (`vscode/walkie-bridge/extension.js`, `RUN`) is exactly what walkie sends: `show`, `claude_open`, `claude_new`,
-`claude_last`, `codex_open`, `codex_sidebar`. A command VS Code holds (a dialog nobody answers) is answered after 6 s,
-before walkie stops waiting at 8.
+`claude_last`, `codex_open`, `codex_sidebar`, `codex_new` (0.3.0: Codex's own `chatgpt.newChat`; the task is then typed
+into it like any Codex message), and 0.3.0's editor: `close`, `pin`, `unpin` (the tab by its label; one of two alike
+is refused), `open_file` (a full path of a real file, links resolved, inside the window's folders or walkie's notes
+folder — anything else is refused), `save_all`, `problems` (errors and warnings, the worst twelve files) and `git`
+(each repository: branch, changes, ahead, behind). A command VS Code holds (a dialog nobody answers) is answered after
+6 s, before walkie stops waiting at 8.
 
 ## The eyes (walkie/sessions.py)
 

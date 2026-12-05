@@ -659,3 +659,20 @@ def test_without_claude_code_there_is_no_answer(tmp_path):
     brain = LiveClaude(workdir=tmp_path, exe=lambda: None, popen=lambda *a, **k: None, flags=lambda exe: FULL)
     brain.prepare(SYSTEM)
     assert brain.call(SYSTEM, TURNS, TOOLS, timeout=1) is None
+
+
+def test_it_moves_to_another_model_and_the_fresh_session_is_told_the_talk(tmp_path):
+    # «think on Sonnet» (0.3.0, the radio's set_brain): the session on Opus is let go, one on Sonnet started at once —
+    # the next phrase comes in seconds — and it is told the talk so far
+    old, new = FakeClaude([{"pieces": ["Yes."]}]), FakeClaude([{"pieces": ["Sure."]}])
+    brain, started = live(old, new, tmp_path=tmp_path)
+    brain.call(SYSTEM, TURNS, TOOLS, timeout=5).stream.text(5)
+    assert brain.use("sonnet") is True and brain.use("sonnet") is False  # already on it: nothing restarts
+    deadline = time.monotonic() + 3
+    while len(started) < 2 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert old.closed and len(started) == 2 and brain.name == "claude-sonnet"
+    command = started[1][0]
+    assert command[command.index("--model") + 1] == "sonnet"
+    assert brain.call(SYSTEM, TURNS, TOOLS, timeout=5).stream.text(5) == "Sure."
+    assert "The user: how's it going?" in new.messages[0]
