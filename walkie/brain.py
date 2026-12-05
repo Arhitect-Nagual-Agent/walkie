@@ -182,7 +182,7 @@ COMMON = frozenset("the and for not you are was has its all new fix add get set 
                    "this that what when your about them they then than have will tell send ask task session".split())
 # a Russian verb in the past tense tells what was, it asks nothing: «что ты отправил?»
 PAST = re.compile(r"\w+(?:л|ла|ли|ло|лся|лась|лись|лось)$", re.I)
-ORDERS_IN_LI = {"пошли", "пришли"}
+ORDERS_IN_LI = {"пошли", "пришли", "надішли"}  # the last: Ukrainian «send!» (walkie.lang.uk)
 CALLED = "(called by name) "
 MARKDOWN = re.compile(r"[*_#`>|]+")
 JOINED = re.compile(r"(?<=[^\W_])_(?=[^\W_])")  # «list_users» is said «list users», not «listusers»

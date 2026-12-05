@@ -9,7 +9,9 @@ _MODEL = r"(?P<model>opus|sonnet|haiku|fable)"
 
 WORDS = {
     "asks": {
-        "send": [r"env[ií]a", r"env[ií]ale", r"env[ií]alo", r"env[ií]aselo", r"manda", r"m[aá]ndale", r"m[aá]ndalo",
+        # «envía» and «manda» are also «he sends» («el backend manda un error»): they count with whom or what they send
+        "send": [r"env[ií]a (?:a|al|esto|eso)", r"env[ií]ale", r"env[ií]alo", r"env[ií]aselo",
+                 r"manda (?:a|al|esto|eso)", r"m[aá]ndale", r"m[aá]ndalo",
                  r"m[aá]ndaselo", r"dile", r"d[ií]gale", r"d[ií]selo", r"preg[uú]ntale", r"p[ií]dele", r"p[aá]sale",
                  r"escr[ií]bele", r"av[ií]sale", r"comun[ií]cale"],
         "stop": [r"det[eé]n", r"det[eé]nlo", r"det[eé]nla", r"p[aá]rale", r"p[aá]ralo", r"p[aá]rala", r"aborta",
@@ -20,7 +22,7 @@ WORDS = {
         "pin": [r"fija", r"f[ií]jala", r"f[ií]jalo", r"ancla", r"[aá]nclala", r"[aá]nclalo"],
         "unpin": [r"desfija", r"desf[ií]jala", r"desf[ií]jalo", r"desancla", r"suelta"],
         "save": [r"guarda", r"gu[aá]rdalo", r"gu[aá]rdalos", r"gu[aá]rdalas"],
-        "open": [r"abre", r"[aá]brela", r"[aá]brelo", r"muestra", r"mu[eé]strame", r"mu[eé]strala", r"ens[eé][ñn]ame"],
+        "open": [r"abre", r"[aá]brela", r"[aá]brelo", r"mu[eé]strame", r"mu[eé]strala", r"ens[eé][ñn]ame"],
         "type": [r"teclea", r"tecl[eé]alo", r"pega", r"p[eé]galo", r"inserta", r"ins[eé]rtalo", r"escr[ií]belo"],
     },
     "negations": [r"no", r"nunca", r"jam[aá]s", r"tampoco"],

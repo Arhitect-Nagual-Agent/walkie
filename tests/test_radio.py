@@ -1185,3 +1185,16 @@ def test_spanish_moves_the_brain_too():
     radio = Radio(**parts, open_line_s=0.3)
     assert radio._local("piensa con sonnet") == ("Now I think on Sonnet.", False)
 
+
+@pytest.mark.parametrize("said, answer", [
+    ("bist du da?", "I'm here."), ("tu es là ?", "I'm here."), ("tá aí?", "I'm here."), ("ci sei?", "I'm here."),
+    ("ти тут?", "I'm here."), ("jesteś tam?", "I'm here."), ("orada mısın?", "I'm here."),
+    ("có nghe không?", "I'm here."), ("kamu dengar?", "I'm here."),
+    ("danke", "Over."), ("merci", "Over."), ("obrigado", "Over."), ("grazie", "Over."), ("дякую", "Over."),
+    ("dziękuję", "Over."), ("teşekkürler", "Over."), ("cảm ơn", "Over."), ("terima kasih", "Over."),
+    ("sei still", "Okay, I'll keep quiet for an hour."), ("im lặng", "Okay, I'll keep quiet for an hour."),
+])
+def test_every_languages_short_phrases_are_done_without_the_model(said, answer):
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    assert radio._local(said)[0] == answer, said
+

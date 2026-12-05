@@ -89,3 +89,56 @@ def test_spanish_says_i_will_send_it_myself():
 
     assert NOT_SENT.search("teclea en el backend: corre los tests, lo envío yo") and NOT_SENT.search("no lo envíes")
 
+
+# --- the other languages' files (walkie/lang/<code>.py): what asks, what does not ---
+
+ASKED = [
+    ("de", "send", "sag dem backend, es soll die tests laufen lassen"), ("de", "stop", "stopp das backend"),
+    ("de", "close", "schließ app.py"), ("de", "type", "tipp ins backend: führe die tests aus"),
+    ("fr", "send", "dis au backend de lancer les tests"), ("fr", "stop", "arrête le backend"),
+    ("fr", "save", "enregistre tout"), ("fr", "send", "envoie-lui le rapport"),
+    ("pt", "send", "manda pro backend rodar os testes"), ("pt", "send", "diga ao backend: rode os testes"),
+    ("pt", "stop", "pare o backend"), ("pt", "new", "abre uma nova sessão"),
+    ("it", "send", "digli di eseguire i test"), ("it", "send", "manda al backend: esegui i test"),
+    ("it", "stop", "ferma il backend"), ("it", "close", "chiudi app.py"),
+    ("uk", "send", "надішли бекенду: запусти тести"), ("uk", "stop", "зупини бекенд"), ("uk", "save", "збережи все"),
+    ("pl", "send", "powiedz backendowi, żeby puścił testy"), ("pl", "stop", "zatrzymaj backend"),
+    ("pl", "open", "otwórz app.py"),
+    ("tr", "send", "backend'e testleri çalıştırmasını söyle"), ("tr", "stop", "backend'i durdur"),
+    ("tr", "save", "hepsini kaydet"),
+    ("vi", "send", "bảo backend chạy test"), ("vi", "stop", "dừng backend"), ("vi", "pin", "ghim tab backend"),
+    ("id", "send", "bilang ke backend untuk jalankan tes"), ("id", "stop", "hentikan backend"),
+    ("id", "open", "buka app.py"),
+]
+
+NOT_ASKED = [
+    ("de", "send", "die frage ist, ob es läuft"),  # «Frage», a question, is no order
+    ("fr", "send", "la demande est partie"),  # «demande», a request
+    ("fr", "send", "ne lui envoie pas ça"), ("fr", "send", "n'envoie ça à personne"),  # a «not» before it
+    ("pt", "send", "o backend diz que passou"),  # «diz» — he says
+    ("pt", "stop", "isso é para o backend"),  # «para» — for
+    ("it", "send", "il backend manda un errore"), ("it", "stop", "il treno si ferma"),  # he sends, it stops
+    ("uk", "send", "він уже надіслав тести"),  # a past
+    ("pl", "send", "czy już wysłałeś testy"),  # a past
+    ("tr", "send", "backend'e gönderme"),  # «don't send»: the «not» is inside the verb
+    ("vi", "send", "tôi đã gửi rồi"),  # «đã» — it was sent
+    ("id", "send", "sudah kirim ke backend tadi"), ("id", "send", "jangan kirim ke backend"),
+    ("en", "new", "Lance said the build is green"), ("en", "type", "the tape is broken"),  # a name, a thing in English
+    ("es", "send", "el backend envía un error"), ("es", "send", "el backend manda un error"),  # it sends
+    ("fr", "send", "le backend envoie une erreur"),
+]
+
+
+@pytest.mark.parametrize("language, kind, said", ASKED)
+def test_every_language_asks_in_its_own_words(language, kind, said):
+    from walkie.brain import asks
+
+    assert asks(kind, said), (language, said)
+
+
+@pytest.mark.parametrize("language, kind, said", NOT_ASKED)
+def test_what_asks_nothing_in_a_language_is_no_ask(language, kind, said):
+    from walkie.brain import asks
+
+    assert not asks(kind, said), (language, said)
+

@@ -371,7 +371,10 @@ How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md)
 
 walkie hears some ninety languages (ElevenLabs Scribe), and its brain answers in yours. What it does on your word is
 held by checks in code, and those know the words of English and Russian — and of every language with a file in
-[`walkie/lang/`](walkie/lang/__init__.py). In any other language it is careful rather than deaf: an action your words
+[`walkie/lang/`](walkie/lang/__init__.py): Spanish, Portuguese, French, German, Italian, Ukrainian, Polish, Turkish,
+Vietnamese and Indonesian so far, each with tests of real phrases. In those, an order is done as in English, and the
+short phrases ("are you there?", "be quiet", "thanks") are walkie's own too; an order said in a way its file doesn't
+know is asked about. In any other language it is careful rather than deaf: an action your words
 can't be checked for is asked first ("Stop Docs?"), and a "yes" in any of some seventy languages does it ("sí",
 "ja", "はい", "네"…); a "no" drops it. The language of each phrase is the one Scribe hears (from some four words), else
 `WALKIE_LANGUAGE`. Set that one if you speak something else than English: a short phrase is told by it. walkie's own
