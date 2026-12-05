@@ -938,3 +938,33 @@ def test_the_digest_tells_what_you_asked_each_session_through_walkie():
     assert "you asked it through walkie: «pick a laptop under 1500» (2 h 0 min ago)" in text
     assert "«Old spike (closed)» — you asked it: «spike the cache»" in text
 
+
+# --- 0.3.0: names by sound — «Тектон» is «Tecton», «бэкенд» is «Backend» (the radio's) ---
+
+@pytest.mark.parametrize("title, said", [
+    ("Tecton", "скажи тектону прогнать тесты"), ("Docs", "что там у докса"), ("Backend API", "останови бэкенд"),
+    ("Jira sync", "покажи джиру"), ("Тектон", "tell tecton to run the tests"),
+])
+def test_a_session_is_named_by_how_its_name_sounds_in_another_alphabet(title, said):
+    from walkie.brain import named
+
+    assert named(Session(id="s1", title=title), title, said), (title, said)
+
+
+@pytest.mark.parametrize("title, said", [
+    ("Tests", "the texts are done"), ("Dogs", "the docs are fine"),  # one alphabet: as written, no letter off
+    ("Tests", "тосты готовы"),  # two sounds off: another word
+    ("Docs", "что там у бэкенда"), ("Backend API", "покажи доки"),
+    ("Fix the login bug", "tell the backend"),  # «the» names nothing
+])
+def test_a_name_that_only_looks_alike_names_nothing(title, said):
+    from walkie.brain import named
+
+    assert not named(Session(id="s1", title=title), title, said), (title, said)
+
+
+def test_a_tab_is_named_by_how_it_sounds_too():
+    from walkie.brain import tab_named
+
+    assert tab_named("Tecton", "закрой тектон") and not tab_named("Dogs", "close the docs")
+

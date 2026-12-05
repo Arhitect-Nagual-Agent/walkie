@@ -348,10 +348,46 @@ def cut_short(text: str, words: str, session: Session, title: str) -> str:
 
 def named(session: Session, title: str, heard: str) -> bool:
     """Whether you named this session: a word of its name or of its folder is in what you said — now, or a moment
-    ago («how are the docs?» … «tell it to push»). Words too common to name anything are not counted."""
-    said = {w[:5] for w in WORD.findall(heard.lower())} - {w[:5] for w in COMMON}
-    its = {w[:5] for w in WORD.findall(f"{title} {Path(session.cwd).name if session.cwd else ''}".lower())}
-    return bool(said & its)
+    ago («how are the docs?» … «tell it to push») — by its first five letters, or across alphabets by how it sounds
+    (_alike). Words too common to name anything are not counted."""
+    common = {w[:5] for w in COMMON}
+    said = [w for w in WORD.findall(heard.lower()) if w[:5] not in common]
+    its = WORD.findall(f"{title} {Path(session.cwd).name if session.cwd else ''}".lower())
+    return any(_alike(a, b) for a in said for b in its)
+
+
+# names by sound across alphabets (0.3.0, the radio's): «Тектон» is «Tecton», «бэкенд» is «Backend», «джира» «Jira»
+CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ",
+                    ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "i", "k", "l", "m", "n", "o", "p", "r", "s",
+                     "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya", "i", "i", "e", "g"],
+                    strict=True))
+SOUNDS = (("ph", "f"), ("ck", "k"), ("c", "k"), ("q", "k"), ("x", "ks"), ("w", "v"), ("j", "dzh"), ("y", "i"))
+
+
+def _alike(said: str, its: str) -> bool:
+    """A word you said naming a word of a name: the same first five letters; across alphabets — a Russian word for a
+    Latin name, or the other way — the same five sounds, one off at most (a transliteration is never exact). Within
+    one alphabet nothing is let off: «texts» never names «Tests»."""
+    if said[:5] == its[:5]:
+        return True
+    if _cyrillic(said) == _cyrillic(its):
+        return False
+    a, b = _sounds(said)[:5], _sounds(its)[:5]
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) <= 1
+    short, longer = sorted((a, b), key=len)
+    return len(longer) - len(short) == 1 and any(longer[:i] + longer[i + 1:] == short for i in range(len(longer)))
+
+
+def _cyrillic(word: str) -> bool:
+    return any("Ѐ" <= letter <= "ӿ" for letter in word)
+
+
+def _sounds(word: str) -> str:
+    latin = "".join(CYRILLIC.get(letter, letter) for letter in word.lower())
+    for written, said in SOUNDS:
+        latin = latin.replace(written, said)
+    return latin
 
 
 def names_of(view: View) -> dict[str, Session | tuple[str, str]]:
@@ -435,9 +471,10 @@ def _tabs(tabs: list[dict]) -> str:
 
 
 def tab_named(label: str, heard: str) -> bool:
-    """Whether you named this tab: a word of its label is in what you said — now, or a moment ago."""
-    said = {w[:5] for w in WORD.findall(heard.lower())} - {w[:5] for w in COMMON}
-    return bool(said & {w[:5] for w in WORD.findall(label.lower())})
+    """Whether you named this tab: a word of its label is in what you said — now, or a moment ago (as named())."""
+    common = {w[:5] for w in COMMON}
+    said = [w for w in WORD.findall(heard.lower()) if w[:5] not in common]
+    return any(_alike(a, b) for a in said for b in WORD.findall(label.lower()))
 
 
 def tools(names: list[str], tabs: list[str] = ()) -> list[Tool]:
