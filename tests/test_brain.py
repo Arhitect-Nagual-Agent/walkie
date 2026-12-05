@@ -930,3 +930,11 @@ def test_the_digest_tells_what_the_senior_is_busy_with():
     assert v.senior in digest(v, names_of(v))
     assert "senior" not in digest(view(), names_of(view())).lower()  # nothing to tell: nothing said
 
+
+def test_the_digest_tells_what_you_asked_each_session_through_walkie():
+    v = view()
+    v.errands = {"b1": [(NOW - 7200, "pick a laptop under 1500")], "o1": [(NOW - 86400, "spike the cache")]}
+    text = digest(v, names_of(v))
+    assert "you asked it through walkie: «pick a laptop under 1500» (2 h 0 min ago)" in text
+    assert "«Old spike (closed)» — you asked it: «spike the cache»" in text
+

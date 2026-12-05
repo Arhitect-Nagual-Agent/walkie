@@ -270,3 +270,24 @@ def test_the_keyboard_types_without_the_enter_when_told(monkeypatch):
     assert board.type_and_send("bump" + chr(10) + "the image", send=False) == ""
     assert typed == ["bump", "the image"] and pressed == [(0x10, 0x0D)]  # a line break only: no Enter
     assert board.type_and_send("go") == "" and pressed[-1] == (0x0D,)
+
+
+# --- 0.3.0: what went into a session is kept as its errand (walkie.errands) ---
+
+def test_what_went_into_a_session_is_kept_as_its_errand():
+    class Kept:
+        def __init__(self):
+            self.added = []
+
+        def add(self, session, text):
+            self.added.append((session, text))
+
+    errands = Kept()
+    hands_ = Hands(FakeLink(), FakeWatchers(), None, sleep=lambda s: None, errands=errands)
+    hands_.do(Action("send", "s1", "Login bug", "run the tests"), [CLAUDE])
+    hands_.do(Action("type", "s1", "Login bug", "only typed"), [CLAUDE])  # not sent: no errand
+    Hands(FakeLink(linked=()), FakeWatchers(), None, errands=errands).do(Action("send", "s1", "x", "not sent"), [CLAUDE])
+    Hands(FakeLink(), FakeWatchers(), FakeKeyboard(), sleep=lambda s: None, errands=errands).do(
+        Action("send", "x1", "Codex", "bump the base image"), [CODEX])  # typed into Codex and sent: its errand too
+    assert errands.added == [("s1", "run the tests"), ("x1", "bump the base image")]
+

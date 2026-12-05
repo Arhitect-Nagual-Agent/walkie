@@ -239,6 +239,7 @@ class View:
     tabs: list[dict] = field(default_factory=list)  # VS Code tabs, when the bridge is on
     language: str = ""  # what your phrase was heard in (Scribe, or WALKIE_LANGUAGE): one walkie has no words for — it asks
     senior: str = ""  # what the senior is thinking about, or its last answer (0.3.0, the radio's)
+    errands: dict = field(default_factory=dict)  # what you asked each session through walkie: id → [(when, text)]
 
 
 CODEX_TYPES = "Codex is a session like the others: send_task types into its chat box, show_session opens it."
@@ -380,10 +381,12 @@ def digest(view: View, names: dict) -> str:
         lines.append("No live sessions.")
     else:
         lines.append("Sessions, the latest first:")
-        lines += [f"- {_describe(name, s, view.now)}" for name, s in live]
-    closed = [n for n, s in names.items() if isinstance(s, Session) and s in view.closed]
+        lines += [f"- {_describe(name, s, view.now, view.errands.get(s.id, ()))}" for name, s in live]
+    closed = [(n, s) for n, s in names.items() if isinstance(s, Session) and s in view.closed]
     if closed:
-        lines.append("Closed in the last two days (show_session opens one again): " + "; ".join(f"«{n}»" for n in closed))
+        lines.append("Closed in the last two days (show_session opens one again): " + "; ".join(
+            f"«{n}»" + (f" — you asked it: «{_clip(view.errands[s.id][0][1], 100)}»" if view.errands.get(s.id) else "")
+            for n, s in closed))
     threads = [n for n, s in names.items() if isinstance(s, tuple)]
     if threads:
         lines.append("Other Codex threads (show_session opens one): " + "; ".join(f"«{n}»" for n in threads))
@@ -394,7 +397,7 @@ def digest(view: View, names: dict) -> str:
     return "\n".join(lines)
 
 
-def _describe(name: str, s: Session, now: float) -> str:
+def _describe(name: str, s: Session, now: float, errands=()) -> str:
     agent = "Codex" if s.kind == "codex" else "Claude Code"
     where = f", folder {Path(s.cwd).name}" if s.cwd else ""
     thread = f", thread «{s.topic}»" if s.topic else ""
@@ -410,6 +413,9 @@ def _describe(name: str, s: Session, now: float) -> str:
     parts = [f"«{name}» ({agent}{where}{thread}): {state}"]
     if s.last_prompt:
         parts.append(f"was asked «{_clip(s.last_prompt, 200)}»")
+    if errands:  # what you asked it through walkie, two days: a session found by it, whatever its tab is called
+        parts.append("you asked it through walkie: " + ", ".join(f"«{_clip(text, 100)}» ({_span(now - when)} ago)"
+                                                                for when, text in errands))
     if s.state == "working" and s.steps:
         parts.append("latest steps: " + ", ".join(s.steps[-3:]))
     if s.last_text:

@@ -35,9 +35,11 @@ TAB_SAID = {"close": "Closed", "pin": "Pinned", "unpin": "Unpinned"}
 
 class Hands:
     def __init__(self, link: Link, watchers, keyboard=None, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+                 sleep: Callable[[float], None] = time.sleep, errands=None) -> None:
+        """``errands`` — where what went into each session is kept two days (walkie.errands)."""
         self._link, self._watchers, self._keyboard = link, watchers, keyboard
         self._clock, self._sleep = clock, sleep
+        self.errands = errands
         self.sent: dict[str, tuple[str, float]] = {}  # each session's last text that went in, and when
 
     def sent_lately(self, action: Action) -> bool:
@@ -90,10 +92,15 @@ class Hands:
 
     def send(self, action: Action, session: Session | None) -> str:
         if session is not None and session.kind == "codex":
-            return self._to_codex(action.text)
+            said = self._to_codex(action.text)
+            if said == "Sent to Codex." and self.errands is not None:
+                self.errands.add(action.session, action.text)
+            return said
         done, detail = self._link.send(action.session, "task", action.text)
         if done:
             self.sent[action.session] = (action.text, self._clock())
+            if self.errands is not None:
+                self.errands.add(action.session, action.text)
             return (f"Sent to {called_name(action.name)}." if detail != "queued"
                     else f"Queued for {called_name(action.name)}, after its turn.")
         return _why(action.name, detail)

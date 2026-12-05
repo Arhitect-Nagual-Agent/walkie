@@ -89,6 +89,7 @@ def build(config: Config):
     from walkie.brain import Brain, for_speech, load_prompt
     from walkie.claude_live import LiveClaude
     from walkie.diary import Diary
+    from walkie.errands import Errands
     from walkie.hands import Hands
     from walkie.keyboard import make_keyboard
     from walkie.link import Link
@@ -122,7 +123,8 @@ def build(config: Config):
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
                   listener=partial(make_listener, config), voice=voice, brain=brain, watchers=watchers,
-                  link=link, hands=Hands(link, watchers, keyboard), senior=senior, name=config.name,
+                  link=link, hands=Hands(link, watchers, keyboard, errands=Errands(config.home / "errands.json")),
+                  senior=senior, name=config.name,
                   wake_threshold=config.wake_threshold, barge_in=config.barge_in, open_line_s=config.open_line_s,
                   ack=config.ack, filler=config.filler, senior_dirs=config.senior_dirs)
     link.on_state, link.on_stop = radio.state, radio.stop  # `walkie status`, `walkie stop` (0.3.0)

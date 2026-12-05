@@ -68,7 +68,9 @@ edges; issues welcome.
 - **Talks as it thinks.** Its brain is a live Claude Code session on your Claude plan: you hear its first word about
   2.6 s after you stop talking, while the rest is still being written — and you can talk over it.
 - **Knows all your sessions.** It reads the transcripts Claude Code and Codex already write: who's working and for
-  how long, what each one said last, which one asks you something. Nothing to set up per session.
+  how long, what each one said last, which one asks you something. Nothing to set up per session. It remembers what
+  you asked each one through it for two days, so "the chat where we picked a laptop" is found whatever its tab is
+  called now.
 - **Tells you what needs you.** "Docs is waiting for you: push them to main?" "Backend is done: all 42 tests pass."
   "API needs your permission to run a command." (Done is announced after turns of three minutes or more.)
 - **Passes your words on.** "Tell the backend to add tests" lands in that session as your own prompt — through a small
@@ -355,7 +357,8 @@ What leaves your machine:
   your disk, with no key or mail address in it.
 - **To Anthropic, through Claude Code, when you ask the senior** (on by default; `WALKIE_SENIOR=0` turns it off): your
   question and your own words, the digest, and the files and transcripts the senior reads.
-- **Nothing else.** The wake word, the token and the senior's notes stay on your disk.
+- **Nothing else.** The wake word, the token, the senior's notes and what you asked each session (two days, in
+  `~/.walkie/errands.json`, no key or mail address in it) stay on your disk.
 
 On your machine: the link listens on `127.0.0.1` only, bound exclusively; every request and answer is signed with a
 token in `~/.walkie/link.token` (in your profile folder; mode 0600 on macOS/Linux, like `config.env` with your key)

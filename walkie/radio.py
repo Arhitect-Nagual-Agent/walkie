@@ -474,8 +474,9 @@ class Radio:
 
     def view(self) -> View:
         status = getattr(self.senior, "status", None)  # what the senior is busy with (a senior of your own may not say)
+        errands = getattr(self.hands, "errands", None)  # what you asked each session (walkie.errands)
         return View(self.sessions, self.clock(), self._closed, self._threads, self.link.tabs(), self._language,
-                    status() if status is not None else "")
+                    status() if status is not None else "", errands.recent() if errands is not None else {})
 
     # --- ears ---
 

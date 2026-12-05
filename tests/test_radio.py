@@ -1237,3 +1237,16 @@ def test_the_radio_tells_its_state_for_walkie_status():
     radio._local("close file access")
     assert radio.state()["quiet_min"] == 60 and radio.state()["files"] is False
 
+
+def test_the_brain_sees_what_you_asked_each_session():
+    class Remembering(FakeHands):
+        class errands:  # noqa: N801 - walkie.errands.Errands as the hands hold it
+            @staticmethod
+            def recent():
+                return {"b1": [(1.0, "pick a laptop")]}
+
+    radio, _ = make(FakeMic(), [], hands=Remembering())
+    assert radio.view().errands == {"b1": [(1.0, "pick a laptop")]}
+    plain, _ = make(FakeMic(), [])
+    assert plain.view().errands == {}
+
