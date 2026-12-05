@@ -257,6 +257,23 @@ def test_scribe_tells_words_from_noise():
     words.close()
 
 
+def test_scribe_tells_the_language_it_heard():
+    import time
+
+    socket = FakeSocket([{"message_type": "partial_transcript", "text": "simamisha", "language_code": None},
+                         {"message_type": "partial_transcript", "text": "simamisha backend sasa", "language_code": "swa"},
+                         {"message_type": "committed_transcript", "text": "simamisha backend sasa"}])
+    seen = []
+    scribe = Scribe("key", language="", connect=lambda url, **kw: seen.append(url) or socket)
+    scribe.open()
+    time.sleep(0.6)
+    assert scribe.result() == "simamisha backend sasa" and scribe.language == "swa"
+    assert "include_language_detection=true" in seen[0]
+    scribe.close()
+    told = Scribe("key", language="es", connect=lambda url, **kw: FakeSocket([]))
+    assert told.language == "es"  # nothing heard yet: the language you set
+
+
 def test_scribe_keyterms_are_short_and_few():
     scribe = Scribe("key", keyterms=["x" * 60, *[f"term {i}" for i in range(40)]])
     assert len(scribe._keyterms) <= 20 and all(len(t) <= 40 for t in scribe._keyterms)

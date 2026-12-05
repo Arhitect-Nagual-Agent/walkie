@@ -859,3 +859,67 @@ def test_a_send_you_said_not_to_send_is_only_typed():
     b, _ = brain(calls(("send_task", {"session": "Backend API", "text": "run the tests again"})))
     decision = b.decide("вставь в backend: run the tests again, я сам отправлю", view())
     assert decision.actions == [Action("type", "b1", "Backend API", "run the tests again")]
+
+
+# --- 0.3.0, batch 5: a language walkie has no words for — nothing on the model's word alone: it asks first ---
+
+def heard_in(language: str) -> View:
+    v = view()
+    v.language = language  # what the speech recognition heard the phrase in
+    return v
+
+
+@pytest.mark.parametrize("call, words, confirm, said", [
+    (("stop_session", {"session": "Backend API"}), "simamisha backend", Action("stop", "b1", "Backend API"),
+     "Stop Backend API?"),
+    (("slash_command", {"session": "Backend API", "command": "compact", "args": ""}), "bana backend",
+     Action("command", "b1", "Backend API", "compact", ""), "Run /compact in Backend API?"),
+    (("new_session", {"text": "", "model": "", "effort": ""}), "fungua kikao kipya", Action("new"),
+     "Open a new session?"),
+    (("save_all", {}), "hifadhi faili zote", Action("save"), "Save all files?"),
+    (("close_tab", {"tab": "Backend API"}), "funga Backend API", Action("close", name="Backend API"),
+     "Close Backend API?"),
+    (("type_text", {"session": "Backend API", "text": "endesha majaribio"}), "Backend API endesha majaribio",
+     Action("type", "b1", "Backend API", "endesha majaribio"), "Type that into Backend API?"),
+])
+def test_in_a_language_walkie_has_no_words_for_it_asks_first(call, words, confirm, said):
+    b, _ = brain(calls(call))
+    decision = b.decide(words, heard_in("sw"))  # Swahili: no file of words in walkie.lang
+    assert decision.actions == [] and decision.confirm == confirm and decision.say == said
+
+
+def test_in_english_and_russian_a_refusal_stands():
+    for language in ("en", "ru", "", "eng", "rus", "en-US"):  # Scribe names a language by two letters or three
+        b, _ = brain(calls(("stop_session", {"session": "Backend API"})))
+        decision = b.decide("the backend is slow", heard_in(language))
+        assert decision.confirm is None and decision.say.startswith("Say «stop"), language
+
+
+def test_in_another_language_a_send_with_no_text_asks_what_to_tell():
+    b, _ = brain(calls(("send_task", {"session": "Backend API", "text": ""})))
+    decision = b.decide("Backend API", heard_in("sw"))
+    assert decision.dictate == Action("send", "b1", "Backend API") and decision.say == "What should I tell Backend API?"
+
+
+def test_in_another_language_a_file_or_the_seniors_note_is_opened_on_your_yes():
+    lookup = FakeLookup(["/work/api/app.py"])
+    b, _ = brain(calls(("open_file", {"name": "app.py"})), lookup=lookup)
+    v = editor_view()
+    v.language = "sw"
+    decision = b.decide("fungua app.py", v)
+    assert decision.actions == [] and decision.say == "Open app.py?"
+    assert decision.confirm == Action("open", name="app.py", text=str(Path("/work/api/app.py")))
+    b, _ = brain(calls(("open_senior_note", {})), lookup=FakeLookup())
+    decision = b.decide("fungua maelezo", v)
+    assert decision.confirm == Action("open", name="the senior's note", text=str(FakeLookup.NOTE))
+    assert decision.say == "Open the senior's note?"
+
+
+def test_in_spanish_an_order_walkie_knows_is_done_at_once_and_one_it_cannot_tell_is_asked():
+    b, _ = brain(calls(("stop_session", {"session": "Backend API"})))
+    decision = b.decide("detén el backend", heard_in("es"))
+    assert decision.actions == [Action("stop", "b1", "Backend API")]
+    b, _ = brain(calls(("stop_session", {"session": "Backend API"})))
+    decision = b.decide("para el backend", heard_in("es"))  # «para»: «stop» or «for» — asked
+    assert decision.actions == [] and decision.confirm == Action("stop", "b1", "Backend API")
+

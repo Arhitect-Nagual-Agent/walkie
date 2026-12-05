@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from walkie import lang
 from walkie.audio import BYTES_PER_S, rms
 from walkie.brain import MODEL_SAID, SPOKEN_CHARS, Action, Decision, View, digest, for_speech, names_of
 from walkie.hands import called_name
@@ -65,10 +66,15 @@ MIN_SPEECH_RMS = 400.0
 NOISE_FACTOR = 3.0
 IDLE_PACE_S, TALK_PACE_S = 5.0, 1.0  # how often the Claude Code plugins ask for work
 # «yes» is the whole answer — yes-words and polite words only: «okay never mind», «да нет, не надо» are no «yes»
-_YES_WORD = r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|send it|go ahead|go|да|ага|угу|давай|отправляй|отправь|конечно)"
-_POLITE = r"(?:please|thanks|thank you|now|пожалуйста|спасибо|сейчас)"
+_YES_WORD = (r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|send it|go ahead|go|да|ага|угу|давай|отправляй|отправь|конечно"
+             + lang.alternatives("yes") + ")")  # 0.3.0: every language's (walkie.lang)
+_POLITE = r"(?:please|thanks|thank you|now|пожалуйста|спасибо|сейчас" + lang.alternatives("polite") + ")"
 YES = re.compile(rf"^\W*{_YES_WORD}(?:\W+(?:{_YES_WORD}|{_POLITE}))*\W*$", re.I)
-CANCEL = re.compile(r"^\W*(?:no|nope|cancel|never ?mind|forget it|нет|отмена|не надо|забей)\b", re.I)
+# a «no» drops walkie's question: in English and Russian at the start of the answer; in another language as the whole
+# answer — «nie zapomnij…», «ne touche pas…» are dictations, not a «no»
+_NO_WORD = "(?:" + lang.alternatives("no")[1:] + ")"
+CANCEL = re.compile(r"^\W*(?:no|nope|cancel|never ?mind|forget it|нет|отмена|не надо|забей)\b"
+                    rf"|^\W*{_NO_WORD}(?:\W+(?:{_NO_WORD}|{_POLITE}))*\W*$", re.I)
 # a text that went into a session a moment ago goes again only when you ask for it again (the radio walkie grew from,
 # 30.11: a cut «to the backend» made the model send the same text once more, and it was asked about)
 AGAIN = re.compile(r"\b(?:again|once more|ещ[её] раз|снова|повтор\w*|заново)\b", re.I)
@@ -123,6 +129,7 @@ LOCAL = {kind: re.compile(pattern) for kind, pattern in {
     "end": r"that'?s all(?: thanks| thank you)?|over and out|bye|goodbye|thanks|thank you|thanks bye|отбой|спасибо|"
            r"пока|все спасибо|отключись|хватит|свободен",
 }.items()}  # «ё» is matched as «е»: the phrase is read so too
+MORE_LOCAL = lang.phrases()  # 0.3.0, batch 5: the same phrases in every other language (walkie.lang)
 ACK, FILLER = "Yes?", "One sec."
 FILES_OFF_SAID = "File access is off. Only the keyboard turns it back on: walkie files on."
 About = tuple[str, str, str]  # what news is about: «asking» / «waiting» / «done», the session, the call asked for
@@ -163,6 +170,7 @@ class Radio:
         self._verbatim: list[str] | None = None  # what is left of «read it word for word»; None — none is being read
         self._topic = ""  # the session last acted on or told about: «read it word for word» with no name reads it
         self._long_phrase = False  # the next phrase is a dictation: a long pause ends it (DICTATION_SILENCE_S)
+        self._language = ""  # what your last phrase was heard in (0.3.0: the brain asks first in a language it can't check)
 
     # --- the loops ---
 
@@ -310,7 +318,8 @@ class Radio:
         """One of the radio's short phrases, whole (0.3.0, batch 3): (what to say, the conversation ends); None for
         anything else — that goes to the model."""
         phrase = " ".join(re.sub(r"[^\w\s']", " ", words.lower().replace("’", "'").replace("ё", "е")).split())
-        kind, match = next(((k, m) for k, pattern in LOCAL.items() if (m := pattern.fullmatch(phrase))), (None, None))
+        kind, match = next(((k, m) for k, pattern in [*LOCAL.items(), *MORE_LOCAL] if (m := pattern.fullmatch(phrase))),
+                           (None, None))
         if kind == "verbatim":
             session = self._session_named(match.group("name") or "")
             if session is None:
@@ -457,7 +466,7 @@ class Radio:
         return busy or "I asked the senior. I'll tell you when it answers."
 
     def view(self) -> View:
-        return View(self.sessions, self.clock(), self._closed, self._threads, self.link.tabs())
+        return View(self.sessions, self.clock(), self._closed, self._threads, self.link.tabs(), self._language)
 
     # --- ears ---
 
@@ -505,6 +514,7 @@ class Radio:
                 if text is not None:
                     if text:
                         log.debug("heard: %s", text)
+                        self._language = str(getattr(listener, "language", "") or "")
                         return text
                     return "" if listener.failed else None
                 frame = self.mic.read(0.2)

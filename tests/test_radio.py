@@ -77,8 +77,8 @@ class FakeListener:
     """Gives the next scripted phrase once it has been pushed a few frames. A phrase None is noise (no words ever
     come); a phrase False is a recognition that fails."""
 
-    def __init__(self, phrases):
-        self.phrases, self.pushed, self.failed = phrases, 0, False
+    def __init__(self, phrases, language=""):
+        self.phrases, self.pushed, self.failed, self.language = phrases, 0, False, language
         self.silences = []  # the pause that ends each phrase, as the radio asked for it (None: the usual)
 
     def __call__(self, keyterms, silence_s=None):
@@ -202,7 +202,7 @@ def written(text, stream=None) -> Speech:
 
 class FakeBrain:
     def __init__(self, *decisions):
-        self.decisions, self.heard, self.remembered = list(decisions), [], []
+        self.decisions, self.heard, self.remembered, self.views = list(decisions), [], [], []
         self.heard_when_cut = []  # what you heard of its words when your voice cut them; None — not cut
         self.readied = self.closed = 0
 
@@ -214,6 +214,7 @@ class FakeBrain:
 
     def decide(self, words, view, called=False):
         self.heard.append((words, called))
+        self.views.append(view)
         return self.decisions.pop(0) if self.decisions else Decision()
 
     def remember(self, at, heard, said, cut=None):
@@ -1157,3 +1158,30 @@ def test_think_on_is_said_and_remembered_and_a_brain_that_cant_move_says_so():
     assert ("думай на соннете", "Now I think on Sonnet.") in parts["brain"].remembered
     plain, _ = make(FakeMic(), [])  # a brain of your own with no use()
     assert plain._local("think on sonnet") == ("I can't change my own model here.", False)
+
+
+# --- 0.3.0, batch 5 — the language a phrase was heard in goes to the brain with it ---
+
+def test_the_brain_is_told_the_language_a_phrase_was_heard_in():
+    radio, parts = make(FakeMic(wake_frame(), voice(), voice()), [])
+    parts["listener"] = FakeListener(["simamisha backend"], language="sw")
+    radio = Radio(**parts, open_line_s=0.3)
+    radio.step()
+    assert parts["brain"].heard[0][0] == "simamisha backend" and parts["brain"].views[0].language == "sw"
+
+
+@pytest.mark.parametrize("said, answer", [
+    ("¿Estás ahí?", "I'm here."), ("silencio", "Okay, I'll keep quiet for an hour."), ("eso es todo", "Over."),
+    ("cierra el acceso a los archivos", radio_module.FILES_OFF_SAID), ("repite", "I haven't said anything yet."),
+])
+def test_spanish_short_phrases_are_done_without_the_model(said, answer):
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    assert radio._local(said)[0] == answer, said
+
+
+def test_spanish_moves_the_brain_too():
+    radio, parts = make(FakeMic(), [])
+    parts["brain"] = Moving()
+    radio = Radio(**parts, open_line_s=0.3)
+    assert radio._local("piensa con sonnet") == ("Now I think on Sonnet.", False)
+

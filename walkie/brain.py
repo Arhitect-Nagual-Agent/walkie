@@ -37,6 +37,7 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from walkie import lang
 from walkie.llm import Model, Reply, Tool
 from walkie.redact import no_mail, redact
 from walkie.sessions import Session, permission_words
@@ -84,6 +85,9 @@ ASKS = {
 # only typed into the session's box
 NOT_SENT = re.compile(r"\b(?:i'?ll send it|i will send it|don'?t send|do not send|without sending|не отправляй\w*|"
                       r"не отсылай\w*|сам отправлю|отправлю сам|без отправки)\b", re.I)
+# 0.3.0, batch 5: every other language's words for the same checks (walkie.lang — one file a language)
+ASKS = {kind: lang.with_words(pattern, "asks", kind) for kind, pattern in ASKS.items()}
+NOT_SENT = lang.with_words(NOT_SENT, "not_sent")
 # the dot of «app.py» or «api.md» ends no sentence: «is app.py open?» asks about it, it is no order (0.3.0)
 DOTTED = re.compile(r"(?<=\w)\.(?=\w)")
 # «tell me…», «ask you…», «ask what it is doing», «скажи, что…», «скажи мне…»: a question to walkie, not a message
@@ -94,7 +98,8 @@ TO_WALKIE = re.compile(r"\s*(?:,|me\b|us\b|you\b|what\b|how\b|where\b|when\b|why
 # «don't tell…», «I don't want you to tell…», «не надо ему ничего отправлять»: a «not» anywhere before the asking word
 # in its own clause — but «don't forget to tell…» asks
 NEGATED = re.compile(r"\b(?:don['’]?t|doesn['’]?t|do not|does not|not|never|no need to|won['’]?t|shouldn['’]?t|"
-                     r"mustn['’]?t|can['’]?t|cannot|не|нельзя|никогда)\b(?!\s+(?:forget|забу\w*|забыва\w*))"
+                     r"mustn['’]?t|can['’]?t|cannot|не|нельзя|никогда" + lang.alternatives("negations", spaced=True)
+                     + r")\b(?!\s+(?:forget|забу\w*|забыва\w*))"
                      r"[^,.;:!?—–]*$", re.I)
 # «did you stop the backend?», «what did you tell docs?», «should I ask docs to push?», «надо ли сказать доксу?»: a
 # question about a deed asks nothing of it (the review of the docs, 28.11: each of these was done) — but «can you /
@@ -232,6 +237,7 @@ class View:
     closed: list[Session] = field(default_factory=list)
     threads: list[tuple[str, str]] = field(default_factory=list)  # Codex threads (id, name)
     tabs: list[dict] = field(default_factory=list)  # VS Code tabs, when the bridge is on
+    language: str = ""  # what your phrase was heard in (Scribe, or WALKIE_LANGUAGE): one walkie has no words for — it asks
 
 
 CODEX_TYPES = "Codex is a session like the others: send_task types into its chat box, show_session opens it."
@@ -621,7 +627,8 @@ class Brain:
                 lately = " ".join(heard for at, heard, _ in self._history if view.now - at <= RECENT_S) \
                     if REFERS.search(words) else ""
                 decision = self._decision(calls, words, names, read, f"{words} {lately}", len(view.sessions) <= 1,
-                                          view.tabs, [Path(s.cwd) for s in view.sessions if s.cwd])
+                                          view.tabs, [Path(s.cwd) for s in view.sessions if s.cwd],
+                                          asking=bool(view.language) and lang.code(view.language) not in lang.BUILT_IN)
                 decision.actions = shown + decision.actions
                 return decision
             return Decision(ok=False, read=read, actions=shown)
@@ -676,12 +683,24 @@ class Brain:
         return turns
 
     def _decision(self, calls, words: str, names: dict, read: list[str], heard: str = "",
-                  alone: bool = False, tabs: list[dict] = (), folders: list[Path] = ()) -> Decision:
+                  alone: bool = False, tabs: list[dict] = (), folders: list[Path] = (),
+                  asking: bool = False) -> Decision:
         """What the model's calls come to, each held to your words: ``words`` — this phrase, ``heard`` — it and what
         you said a moment ago (a session named then is still «it»), ``alone`` — one live session needs no name;
-        ``tabs`` — VS Code's tabs, ``folders`` — the live sessions' folders, where a file you name is looked for."""
+        ``tabs`` — VS Code's tabs, ``folders`` — the live sessions' folders, where a file you name is looked for;
+        ``asking`` — the phrase is in a language besides English and Russian (0.3.0, safe mode)."""
         decision = Decision(read=read)
         said: list[str] = []
+
+        def ask_first(action: Action, question: str, refusal: str) -> None:
+            """A check your words did not pass. In English and Russian walkie knows the words it looks for: the refusal,
+            which says what to say. In another language it may only not know them: the question, done on your «yes»."""
+            if asking:
+                decision.confirm = action
+                said.append(question)
+            else:
+                said.append(refusal)
+
         for name, args in calls:
             args = args if isinstance(args, dict) else {}
             if name == "send_task" and NOT_SENT.search(words):  # you said not to send it: it is only typed
@@ -700,7 +719,7 @@ class Brain:
                 elif title.endswith("(closed)"):
                     said.append(f"{title[:-len(' (closed)')]} is closed. I can open it first.")
                 elif not text:
-                    if asks("send", words) and its:  # «tell the backend…» and a pause: the text is dictated next
+                    if (asks("send", words) or asking) and its:  # «tell the backend…» and a pause: dictated next
                         decision.dictate = Action("send", target.id, title)
                         said.append(f"What should I tell {title}?")
                     else:  # nothing asked to send: the next phrase must not become a task
@@ -727,7 +746,9 @@ class Brain:
                 elif not text:
                     said.append(f"What should I type into {title}? Say «type into {title}» and the text.")
                 elif not asks("type", words):
-                    said.append(f"Say «type it into {title}» if you want it typed, not sent.")
+                    ask_first(Action("type", target.id, title, text),
+                              f"Type that into {title}?" if yours(text, words) else f"Type into {title}: {_asked(text)}",
+                              f"Say «type it into {title}» if you want it typed, not sent.")
                 elif not its or not yours(text, words):
                     decision.confirm = Action("type", target.id, title, text)  # done only on your «yes»
                     said.append(f"Type that into {title}?" if yours(text, words)
@@ -745,7 +766,8 @@ class Brain:
                 if not isinstance(target, Session):
                     said.append("Which session?")
                 elif not asks("stop", words):
-                    said.append(f"Say «stop {title}» if you want it stopped.")
+                    ask_first(Action("stop", target.id, title), f"Stop {title}?",
+                              f"Say «stop {title}» if you want it stopped.")
                 elif not its:  # «stop the backend», and the model picked another one
                     decision.confirm = Action("stop", target.id, title)
                     said.append(f"Stop {title}?")
@@ -760,7 +782,9 @@ class Brain:
                     elif not self._codex_typing:
                         said.append("I can't type into Codex on this system.")
                     elif not asks_command(command, words):
-                        said.append(f"Say the command by name if you want it run in {title}.")
+                        ask_first(Action("codex_command", target.id, title, command, given),
+                                  _ask_command(title, command, given, read_back=bool(given) and not yours(given, words)),
+                                  f"Say the command by name if you want it run in {title}.")
                     elif command in CONFIRMED_COMMANDS or not its or (given and not yours(given, words)):
                         decision.confirm = Action("codex_command", target.id, title, command, given)
                         said.append(_ask_command(title, command, given,
@@ -769,8 +793,12 @@ class Brain:
                         decision.actions.append(Action("codex_command", target.id, title, command, given))
                 elif not isinstance(target, Session) or target.kind != "claude":
                     said.append("Which Claude Code session?")
-                elif command not in COMMANDS or not asks_command(command, words):
+                elif command not in COMMANDS:
                     said.append(f"Say the command by name if you want it run in {title}.")
+                elif not asks_command(command, words):
+                    ask_first(Action("command", target.id, title, command, given),
+                              _ask_command(title, command, given, read_back=bool(given) and not yours(given, words)),
+                              f"Say the command by name if you want it run in {title}.")
                 elif command in CONFIRMED_COMMANDS or not its or (given and not yours(given, words)):
                     decision.confirm = Action("command", target.id, title, command, given)
                     said.append(_ask_command(title, command, given, read_back=bool(given) and not yours(given, words)))
@@ -781,7 +809,9 @@ class Brain:
                 model = named_model(str(args.get("model") or ""), words)
                 effort = named_effort(str(args.get("effort") or ""), words)
                 if not asks("new", words):
-                    said.append("Say «start a new session» if you want one.")
+                    ask_first(Action("new", text=text, model=model, effort=effort),
+                              f"Start a new session with {_asked(text)}" if text else "Open a new session?",
+                              "Say «start a new session» if you want one.")
                 elif text and not yours(text, words):
                     decision.confirm = Action("new", text=text, model=model, effort=effort)
                     said.append(f"Start a new session with {_asked(text)}")
@@ -790,7 +820,9 @@ class Brain:
             elif name == "new_codex_session":  # 0.3.0, the radio's codex_new
                 text = str(args.get("text") or "").strip()
                 if not asks("new", words):
-                    said.append("Say «start a new Codex session» if you want one.")
+                    ask_first(Action("codex_new", text=text),
+                              f"Start a new Codex session with {_asked(text)}" if text else "Open a new Codex session?",
+                              "Say «start a new Codex session» if you want one.")
                 elif not CODEX_SAID.search(words):
                     said.append("A new session in Codex or in Claude Code? Say «new Codex session» for Codex.")
                 elif text and not yours(text, words):
@@ -816,7 +848,8 @@ class Brain:
                 if not any(str(tab.get("label") or "") == label for tab in tabs):
                     said.append("Which tab?")
                 elif not asks(kind, words):
-                    said.append(f"Say «{kind} {label}» if you want it {TAB_DONE[kind]}.")
+                    ask_first(Action(kind, name=label), f"{kind.capitalize()} {label}?",
+                              f"Say «{kind} {label}» if you want it {TAB_DONE[kind]}.")
                 elif not tab_named(label, heard or words):  # «close that tab»: the model's pick is asked about
                     decision.confirm = Action(kind, name=label)
                     said.append(f"{kind.capitalize()} {label}?")
@@ -826,10 +859,10 @@ class Brain:
                 if asks("save", words):
                     decision.actions.append(Action("save"))
                 else:
-                    said.append("Say «save all» if you want the files saved.")
+                    ask_first(Action("save"), "Save all files?", "Say «save all» if you want the files saved.")
             elif name == "open_file":  # the path is walkie's own, found in the live sessions' folders — never a model's
                 file = str(args.get("name") or "").strip()
-                if not asks("open", words):
+                if not (asks("open", words) or asking):
                     said.append(f"Say «open {file}» if you want it opened." if file else "Which file?")
                 elif not file or not yours(Path(file.replace("\\", "/")).stem or file, words):
                     said.append("Which file? Say its name.")
@@ -844,16 +877,20 @@ class Brain:
                     elif len(found) > 1:
                         places = ", ".join(dict.fromkeys(f.parent.name for f in found[:4]))
                         said.append(f"There are {len(found)} files named {file}: in {places}. Which one?")
-                    else:
+                    elif asks("open", words):
                         decision.actions.append(Action("open", name=found[0].name, text=str(found[0])))
+                    else:  # safe mode: on your «yes»
+                        ask_first(Action("open", name=found[0].name, text=str(found[0])), f"Open {found[0].name}?", "")
             elif name == "open_senior_note":
                 note = self.lookup.senior_note() if self.lookup is not None else None
-                if not (asks("open", words) and asks("senior", words)):
+                if not (asks("open", words) and asks("senior", words) or asking):
                     said.append("Say «open the senior's note» if you want it opened.")
                 elif note is None:
                     said.append("The senior has written no note yet.")
-                else:
+                elif asks("open", words) and asks("senior", words):
                     decision.actions.append(Action("open", name="the senior's note", text=str(note)))
+                else:  # safe mode: on your «yes»
+                    ask_first(Action("open", name="the senior's note", text=str(note)), "Open the senior's note?", "")
             elif name == "ask_senior":
                 question = str(args.get("question") or words).strip()
                 if asks("senior", words) and yours(question, words):  # your question, not one a text talked it into

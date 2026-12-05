@@ -293,7 +293,7 @@ Everything is in `~/.walkie/config.env` — [the annotated example](walkie/confi
 |---|---|---|
 | `WALKIE_VOICE` | `onwK4e9ZLuTAKqWW03F9` (Daniel) | any ElevenLabs voice id |
 | `WALKIE_NAME` | `Jarvis` | what it calls itself |
-| `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto |
+| `WALKIE_LANGUAGE` | `en` | what you speak; empty = auto (see [Languages](#languages)) |
 | `WALKIE_WAKE_MODEL` / `_THRESHOLD` | `hey_jarvis_v0.1` / `0.5` | your own openWakeWord model; lower hears you more easily |
 | `WALKIE_DIARY` | off | `1`: every exchange kept in `~/.walkie/diary`, a Markdown file a day; "what did I say yesterday…?" reads it |
 | `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name; "think on Sonnet" overrides it until you change it |
@@ -321,7 +321,7 @@ walkie is meant to be forked. Each part sits behind a tiny interface:
 | the wake word | train with [openWakeWord](https://github.com/dscripka/openWakeWord) | `~/.walkie/models/<name>.onnx` + `WALKIE_WAKE_MODEL` |
 | another agent (watch only) | a watcher with `poll(now) -> (sessions, events)` | add it in `__main__.make_watchers`; to talk to it, a route in `hands.Hands.send` |
 | typing on macOS / Linux | `Keyboard` (`ready`, `type_and_send`) | return it from `keyboard.make_keyboard` |
-| your language | in `brain`: `ASKS`, `TO_WALKIE`, `NEGATED`, `ASKED_ABOUT`, `REFERS`, `COMMON`, `JOINING`, `COMMANDS_ASKED`; in `radio`: `YES` / `CANCEL`, the greetings in `without_name` | — (miss `NEGATED` and "don't tell…" would send) |
+| your language | a file `walkie/lang/<code>.py` — its words for walkie's checks, as [`walkie/lang/__init__.py`](walkie/lang/__init__.py) describes; "yes" and "no" in `walkie/lang/_yes_no.py` | — (miss its «not»s and "don't tell…" would send) |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -366,6 +366,19 @@ hands Claude Code your prompt. The senior reads only your live sessions' folders
 Code resolves it and refuses (checked with a junction on Windows).
 
 How to report a hole, and what is and isn't defended: [SECURITY.md](SECURITY.md).
+
+## Languages
+
+walkie hears some ninety languages (ElevenLabs Scribe), and its brain answers in yours. What it does on your word is
+held by checks in code, and those know the words of English and Russian — and of every language with a file in
+[`walkie/lang/`](walkie/lang/__init__.py). In any other language it is careful rather than deaf: an action your words
+can't be checked for is asked first ("Stop Docs?"), and a "yes" in any of some seventy languages does it ("sí",
+"ja", "はい", "네"…); a "no" drops it. The language of each phrase is the one Scribe hears (from some four words), else
+`WALKIE_LANGUAGE`. Set that one if you speak something else than English: a short phrase is told by it. walkie's own
+words ("Sent to Docs.") are English for now.
+
+To teach walkie your language, add one file — the words that ask for an action, the «not»s, the short phrases — as
+`walkie/lang/__init__.py` describes, with a test of real phrases; a pull request is welcome.
 
 ## Limitations
 
