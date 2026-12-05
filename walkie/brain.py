@@ -238,6 +238,7 @@ class View:
     threads: list[tuple[str, str]] = field(default_factory=list)  # Codex threads (id, name)
     tabs: list[dict] = field(default_factory=list)  # VS Code tabs, when the bridge is on
     language: str = ""  # what your phrase was heard in (Scribe, or WALKIE_LANGUAGE): one walkie has no words for — it asks
+    senior: str = ""  # what the senior is thinking about, or its last answer (0.3.0, the radio's)
 
 
 CODEX_TYPES = "Codex is a session like the others: send_task types into its chat box, show_session opens it."
@@ -388,6 +389,8 @@ def digest(view: View, names: dict) -> str:
         lines.append("Other Codex threads (show_session opens one): " + "; ".join(f"«{n}»" for n in threads))
     if view.tabs:
         lines.append("VS Code tabs: " + _tabs(view.tabs))
+    if view.senior:
+        lines.append(view.senior)
     return "\n".join(lines)
 
 

@@ -923,3 +923,10 @@ def test_in_spanish_an_order_walkie_knows_is_done_at_once_and_one_it_cannot_tell
     decision = b.decide("para el backend", heard_in("es"))  # «para»: «stop» or «for» — asked
     assert decision.actions == [] and decision.confirm == Action("stop", "b1", "Backend API")
 
+
+def test_the_digest_tells_what_the_senior_is_busy_with():
+    v = view()
+    v.senior = "The senior is thinking about «what's left?» — for 2 minutes now."
+    assert v.senior in digest(v, names_of(v))
+    assert "senior" not in digest(view(), names_of(view())).lower()  # nothing to tell: nothing said
+

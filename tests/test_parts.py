@@ -635,6 +635,7 @@ def test_walkie_starts_its_brain_on_the_model_chosen_by_voice_and_doctor_says_it
     radio = built(monkeypatch, {"WALKIE_HOME": str(home)})
     live = radio.brain._model
     assert live.name == "claude-sonnet" and radio.brain._usual == "opus"
+    assert radio.senior._effort == "medium"  # WALKIE_SENIOR_EFFORT's default reaches the senior
     radio.brain._keep("haiku")  # what «think on Haiku» keeps: over the setting of now
     assert json.loads((home / "brain.json").read_text(encoding="utf-8")) == {"model": "haiku", "over": "opus"}
     monkeypatch.setenv("WALKIE_HOME", str(home))
@@ -658,3 +659,9 @@ def test_walkie_keeps_a_diary_only_when_you_turn_it_on_and_doctor_says_which(tmp
     monkeypatch.setenv("WALKIE_DIARY", "1")
     row = doctor_rows(cli.main, capsys)["Diary"]
     assert row["ok"] and str(tmp_path / "diary") in row["detail"]
+
+
+def test_the_senior_thinks_at_medium_effort_unless_set():
+    assert Config.load({"WALKIE_HOME": "x"}).senior_effort == "medium"
+    assert Config.load({"WALKIE_HOME": "x", "WALKIE_SENIOR_EFFORT": "high"}).senior_effort == "high"
+

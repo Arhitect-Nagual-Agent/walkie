@@ -191,3 +191,57 @@ def test_credential_files_are_denied_by_name():
     rules = deny_rules([Path("/work")])
     for name in (".credentials.json", "auth.json", ".git-credentials", ".claude.json", "*.tfstate", "hosts.yml"):
         assert f"Read(**/{name})" in rules, name
+
+
+# --- 0.3.0, the radio's senior: its thinking, the same question asked once, what it is busy with ---
+
+ANSWER = {"session_id": "s", "result": "", "structured_output": {"spoken": "Two things are left.", "note": ""}}
+
+
+def test_the_senior_thinks_at_the_effort_set_where_claude_code_has_it(tmp_path: Path):
+    run = FakeRun(ANSWER)
+    ask(Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, effort="medium",
+               flags=lambda exe: {"--json-schema", "--effort"}), "q", [])
+    command = run.commands[0]
+    assert command[command.index("--effort") + 1] == "medium"
+    older = FakeRun(ANSWER)
+    ask(Senior(tmp_path / "s2", tmp_path / "n", exe=lambda: "claude", runner=older, effort="medium",
+               flags=lambda exe: {"--json-schema"}), "q", [])
+    assert "--effort" not in older.commands[0]  # a flag it doesn't know would end it at once
+
+
+def test_the_same_question_within_half_an_hour_is_answered_from_the_last_answer(tmp_path: Path):
+    now = [1_800_000_000.0]
+    run = FakeRun(ANSWER)
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, clock=lambda: now[0],
+                    flags=lambda exe: {"--json-schema"})
+    assert ask(senior, "What's left in the API?", []) == "The senior: Two things are left."
+    now[0] += 600
+    said = senior.ask("what's left in the API", "digest", [], done=lambda spoken: None)
+    assert said == "The senior answered that 10 minutes ago: Two things are left." and len(run.commands) == 1
+    now[0] += 1800  # past half an hour: asked anew
+    assert ask(senior, "What's left in the API?", []) == "The senior: Two things are left." and len(run.commands) == 2
+
+
+def test_what_the_senior_is_busy_with_is_known(tmp_path: Path):
+    gate = threading.Event()
+
+    class Slow(FakeRun):
+        def __call__(self, command, **kwargs):
+            gate.wait(5)
+            return super().__call__(command, **kwargs)
+
+    now = [1_800_000_000.0]
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=Slow(ANSWER), clock=lambda: now[0],
+                    flags=lambda exe: {"--json-schema"})
+    assert senior.status() == ""
+    done = threading.Event()
+    assert senior.ask("do the docs match the API?", "digest", [], done=lambda spoken: done.set()) == ""
+    now[0] += 120
+    assert senior.status() == "The senior is thinking about «do the docs match the API?» — for 2 minutes now."
+    gate.set()
+    assert done.wait(5)
+    assert senior.status().startswith("The senior's last answer, at ") and "«Two things are left.»" in senior.status()
+    now[0] += 49 * 3600
+    assert senior.status() == ""  # older than two days: not told
+

@@ -95,6 +95,7 @@ class Config:
     port: int = DEFAULT_PORT
     senior: bool = True  # a long-lived Claude Code session for questions that take thought
     senior_model: str = "opus"
+    senior_effort: str = "medium"  # how hard the senior thinks (Claude Code's --effort): quicker answers
     senior_dirs: tuple[Path, ...] = ()  # folders the senior may read besides your live sessions' folders
     claude: str = ""  # the Claude Code executable; "" finds it
     claude_projects: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
@@ -135,6 +136,7 @@ class Config:
             port=_number("WALKIE_PORT", get("WALKIE_PORT", str(DEFAULT_PORT)), int),
             senior=_flag("WALKIE_SENIOR", get("WALKIE_SENIOR"), True),
             senior_model=get("WALKIE_SENIOR_MODEL", "opus"),
+            senior_effort=get("WALKIE_SENIOR_EFFORT", "medium"),
             senior_dirs=tuple(Path(p).expanduser() for p in get("WALKIE_SENIOR_DIRS").split(os.pathsep) if p.strip()),
             claude=get("WALKIE_CLAUDE"),
             claude_projects=claude_dir / "projects",

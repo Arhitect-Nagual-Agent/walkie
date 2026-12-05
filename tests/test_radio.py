@@ -1,5 +1,6 @@
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -549,11 +550,12 @@ def test_the_call_itself_is_not_part_of_your_words():
 
 class FakeSenior:
     def __init__(self):
-        self.asked, self.words = [], []
+        self.asked, self.words, self.folders = [], [], []
 
     def ask(self, question, context, folders, done, words=""):
         self.asked.append(question)
         self.words.append(words)
+        self.folders.append(list(folders))
         return ""
 
 
@@ -1095,6 +1097,9 @@ class FakeLookup:
     def close_files(self):
         self.closed += 1
 
+    def files_open(self):
+        return not self.closed
+
 
 def test_close_file_access_by_voice_without_the_model():
     lookup = FakeLookup()
@@ -1197,4 +1202,29 @@ def test_spanish_moves_the_brain_too():
 def test_every_languages_short_phrases_are_done_without_the_model(said, answer):
     radio, _ = make(FakeMic(), [], lookup=FakeLookup())
     assert radio._local(said)[0] == answer, said
+
+
+# --- 0.3.0, the radio's senior: what it is busy with reaches the brain; closed file access holds it too ---
+
+def test_the_brain_sees_what_the_senior_is_busy_with():
+    class Busy(FakeSenior):
+        def status(self):
+            return "The senior is thinking about «what's left?» — for 2 minutes now."
+
+    radio, _ = make(FakeMic(), [], senior=Busy())
+    assert radio.view().senior == "The senior is thinking about «what's left?» — for 2 minutes now."
+    plain, _ = make(FakeMic(), [], senior=FakeSenior())  # a senior of your own with no status: nothing told
+    assert plain.view().senior == ""
+
+
+def test_with_file_access_closed_the_senior_reads_the_sessions_transcripts_only():
+    api = Session(id="b1", title="Backend", cwd="/work/api", path="/home/you/.claude/projects/api/b1.jsonl")
+    senior, lookup = FakeSenior(), FakeLookup()
+    radio, _ = make(FakeMic(), [], sessions=[api], senior=senior, lookup=lookup, senior_dirs=("/work/shared",))
+    radio.sessions = [api]
+    radio.ask_senior("what's left?")
+    assert set(senior.folders[0]) == {Path("/work/api"), Path("/home/you/.claude/projects/api"), Path("/work/shared")}
+    lookup.close_files()
+    radio.ask_senior("what's left now?")
+    assert senior.folders[1] == [Path("/home/you/.claude/projects/api")]  # no project, no folder of yours
 

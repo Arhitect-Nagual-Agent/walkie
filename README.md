@@ -104,7 +104,8 @@ edges; issues welcome.
 - **Has a senior for real questions.** "Ask the senior what's left in the API project" goes to a long-lived Claude
   Code session (Opus, read-only) that reads the project and the sessions' transcripts, then tells you the point and
   keeps the details in a note — "what did the senior say?" reads it to you, "open the senior's note" puts it in front
-  of you.
+  of you. The same question within half an hour gets its last answer at once; walkie's brain knows what the senior is
+  thinking about; with file access closed, it reads the sessions' transcripts only.
 
 ## How it's different
 
@@ -299,7 +300,7 @@ Everything is in `~/.walkie/config.env` — [the annotated example](walkie/confi
 | `WALKIE_BRAIN_MODEL` | `opus` | the brain's model: an alias Claude Code knows (`sonnet`, `haiku`) or a full name; "think on Sonnet" overrides it until you change it |
 | `WALKIE_CLAUDE` | found by itself | the `claude` walkie runs |
 | `WALKIE_TTS_MODEL` | `eleven_v4_turbo` | with v4 the answer is said while it's written; with other models, once it's written |
-| `WALKIE_SENIOR` / `_MODEL` / `_DIRS` | on / `opus` / — | the senior, and extra folders it may read |
+| `WALKIE_SENIOR` / `_MODEL` / `_EFFORT` / `_DIRS` | on / `opus` / `medium` / — | the senior, how hard it thinks, and extra folders it may read |
 | `WALKIE_WATCH` | `claude,codex` | which agents to follow |
 | `WALKIE_CODEX_TYPING` | off | type into Codex (Windows) |
 | `WALKIE_BARGE_IN` | on | talk over walkie to cut it short |

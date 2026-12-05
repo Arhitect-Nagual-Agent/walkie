@@ -459,14 +459,17 @@ class Radio:
         if self.senior is None:
             return "The senior is off — set WALKIE_SENIOR=1 and install Claude Code."
         view = self.view()
-        folders = {Path(s.cwd) for s in view.sessions if s.cwd}
-        folders |= {Path(s.path).parent for s in view.sessions if s.path}  # their transcripts
-        busy = self.senior.ask(question, digest(view, names_of(view)), sorted(folders | set(self.senior_dirs)),
+        files = self.lookup is None or self.lookup.files_open()  # «close file access» holds the senior too (0.3.0)
+        folders = ({Path(s.cwd) for s in view.sessions if s.cwd} | set(self.senior_dirs)) if files else set()
+        folders |= {Path(s.path).parent for s in view.sessions if s.path}  # their transcripts: what they said
+        busy = self.senior.ask(question, digest(view, names_of(view)), sorted(folders),
                                done=lambda said: self._tell(said, first=True), words=words)
         return busy or "I asked the senior. I'll tell you when it answers."
 
     def view(self) -> View:
-        return View(self.sessions, self.clock(), self._closed, self._threads, self.link.tabs(), self._language)
+        status = getattr(self.senior, "status", None)  # what the senior is busy with (a senior of your own may not say)
+        return View(self.sessions, self.clock(), self._closed, self._threads, self.link.tabs(), self._language,
+                    status() if status is not None else "")
 
     # --- ears ---
 

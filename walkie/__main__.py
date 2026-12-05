@@ -116,7 +116,8 @@ def build(config: Config):
     brain = Brain(model, system, tags=voice.tags, codex_typing=keyboard is not None, lookup=lookup,
                   usual=config.brain_model, keep=partial(choose_brain, config.home, configured=config.brain_model),
                   diary=Diary(config.home / "diary", config.name) if config.diary else None)
-    senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model) \
+    senior = Senior(config.senior_dir, config.home / "notes", config.claude_exe, config.senior_model,
+                    effort=config.senior_effort) \
         if config.senior else None
     radio = Radio(mic=Mic(config.mic), speaker=Speaker(config.speaker), wake=WakeWord(config.models_dir, config.wake_model),
                   listener=partial(make_listener, config), voice=voice, brain=brain, watchers=watchers,
