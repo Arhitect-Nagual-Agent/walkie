@@ -1228,3 +1228,12 @@ def test_with_file_access_closed_the_senior_reads_the_sessions_transcripts_only(
     radio.ask_senior("what's left now?")
     assert senior.folders[1] == [Path("/home/you/.claude/projects/api")]  # no project, no folder of yours
 
+
+def test_the_radio_tells_its_state_for_walkie_status():
+    radio, _ = make(FakeMic(), [], lookup=FakeLookup())
+    radio.sessions = [Session(id="b1", title="Backend")]
+    assert radio.state() == {"sessions": 1, "files": True, "brain": "", "quiet_min": 0}
+    radio._local("be quiet")
+    radio._local("close file access")
+    assert radio.state()["quiet_min"] == 60 and radio.state()["files"] is False
+

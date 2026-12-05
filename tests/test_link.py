@@ -248,3 +248,39 @@ def test_walkie_comes_back_on_its_port_right_after_a_stop():
 def test_the_token_must_be_long_enough():
     with pytest.raises(ValueError):
         Link(0, "short")
+
+
+# --- 0.3.0: walkie's own command line — `walkie status` and `walkie stop` reach the walkie that runs ---
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_walkies_command_line_asks_its_state_and_stops_it(link):
+    stopped = threading.Event()
+    link.on_state = lambda: {"sessions": 2, "files": True}
+    link.on_stop = stopped.set
+    status, answer, proven, _ = signed(link, "GET", "/walkie/state", None, "x-walkie-cli", "cli")
+    assert (status, answer, proven) == (200, {"sessions": 2, "files": True}, True)
+    status, _, proven, _ = signed(link, "POST", "/walkie/stop", {}, "x-walkie-cli", "cli")
+    assert (status, proven) == (200, True) and stopped.wait(2)
+
+
+def test_only_walkies_own_command_line_reaches_it(link):
+    link.on_stop = lambda: pytest.fail("stopped by someone else")
+    assert plugin(link, "POST", "/walkie/stop", {})[0] == 401  # a session's plugin signs as a session
+    assert signed(link, "POST", "/walkie/stop", {}, "x-walkie-cli", "cli", token="k" * 64)[0] == 401
+    assert signed(link, "GET", "/walkie/nothing", None, "x-walkie-cli", "cli")[0] == 404
+    assert signed(link, "GET", "/walkie/stop", None, "x-walkie-cli", "cli")[0] == 404  # a stop is a POST only
+
+
+def test_the_command_line_finds_a_running_walkie_or_says_there_is_none(link):
+    from walkie.link import ask_walkie
+
+    link.on_state = lambda: {"sessions": 1}
+    assert ask_walkie(link.port, TOKEN, "GET", "/walkie/state") == (200, {"sessions": 1})
+    assert ask_walkie(free_port(), TOKEN, "GET", "/walkie/state") is None  # nothing listens
+    assert ask_walkie(link.port, "k" * 64, "GET", "/walkie/state") is None  # no proof under its token: not walkie
+

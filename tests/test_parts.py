@@ -622,7 +622,8 @@ def built(monkeypatch, environ: dict):
     for name in ("walkie.audio.Mic", "walkie.audio.Speaker", "walkie.wake.WakeWord", "walkie.link.Link",
                  "walkie.tts.make_voice"):
         monkeypatch.setattr(name, part)
-    radio, _ = cli.build(Config.load(environ))
+    radio, link = cli.build(Config.load(environ))
+    assert (link.on_state, link.on_stop) == (radio.state, radio.stop)  # `walkie status` and `walkie stop` reach it
     return radio
 
 
@@ -664,4 +665,38 @@ def test_walkie_keeps_a_diary_only_when_you_turn_it_on_and_doctor_says_which(tmp
 def test_the_senior_thinks_at_medium_effort_unless_set():
     assert Config.load({"WALKIE_HOME": "x"}).senior_effort == "medium"
     assert Config.load({"WALKIE_HOME": "x", "WALKIE_SENIOR_EFFORT": "high"}).senior_effort == "high"
+
+
+# --- 0.3.0: `walkie status` and `walkie stop` reach the walkie that runs ---
+
+def test_walkie_status_and_stop_reach_the_walkie_that_runs(tmp_path, monkeypatch, capsys):
+    import threading
+
+    from walkie.__main__ import main
+    from walkie.link import Link
+
+    home = tmp_path / "w"
+    home.mkdir()
+    token = "t" * 64
+    (home / "link.token").write_text(token, encoding="utf-8")
+    server = Link(0, token)
+    server.start()
+    (home / "link.port").write_text(str(server.port), encoding="utf-8")
+    stopped = threading.Event()
+    server.on_state = lambda: {"sessions": 2, "files": False, "brain": "claude-sonnet", "quiet_min": 0}
+    server.on_stop = stopped.set
+    monkeypatch.setenv("WALKIE_HOME", str(home))
+    monkeypatch.setenv("WALKIE_WATCH", "claude")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))  # no sessions of yours in the digest
+    try:
+        assert main(["status"]) == 0
+        assert capsys.readouterr().out.splitlines()[0] == ("walkie is running: 2 live sessions, the brain on "
+                                                           "claude-sonnet, file access off.")
+        assert main(["stop"]) == 0 and stopped.wait(2)
+        assert "stopping" in capsys.readouterr().out
+    finally:
+        server.stop()
+    assert main(["stop"]) == 0 and "isn't running" in capsys.readouterr().out
+    main(["status"])
+    assert capsys.readouterr().out.splitlines()[0] == "walkie is not running."
 

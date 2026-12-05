@@ -59,7 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     setup.add_argument("--no-bridge", action="store_true")
     commands.add_parser("doctor", help="check that everything is in place").add_argument(
         "--json", action="store_true", help="machine-readable, for an agent setting walkie up")
-    commands.add_parser("status", help="what walkie sees in your sessions")
+    commands.add_parser("status", help="whether walkie runs, and what it sees in your sessions")
+    commands.add_parser("stop", help="stop the walkie that runs")
     commands.add_parser("devices", help="list audio devices")
     commands.add_parser("say", help="speak a text through your voice").add_argument("text", nargs="+")
     commands.add_parser("files", help="file access: closed by voice, opened only here").add_argument(
@@ -78,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"✗ Settings: {error} (in {where} or the environment)")
         return 1
-    return {"run": run, "setup": do_setup, "doctor": doctor, "status": status, "devices": devices,
+    return {"run": run, "setup": do_setup, "doctor": doctor, "status": status, "stop": stop, "devices": devices,
             "say": say}[args.command](config, args)
 
 
@@ -124,6 +125,7 @@ def build(config: Config):
                   link=link, hands=Hands(link, watchers, keyboard), senior=senior, name=config.name,
                   wake_threshold=config.wake_threshold, barge_in=config.barge_in, open_line_s=config.open_line_s,
                   ack=config.ack, filler=config.filler, senior_dirs=config.senior_dirs)
+    link.on_state, link.on_stop = radio.state, radio.stop  # `walkie status`, `walkie stop` (0.3.0)
     return radio, link
 
 
@@ -361,9 +363,42 @@ def subscription(login: dict | None, model: str) -> tuple[bool | None, str]:
                    f"token — {SIGN_IN}")
 
 
+def running(config: Config, method: str, path: str, body: dict | None = None) -> tuple[int, dict | None] | None:
+    """The walkie that runs, asked by its own command line (walkie.link.ask_walkie) on the port it wrote down, under
+    the token it keeps; None — none runs (or never ran here: there is no token yet, and none is made for this)."""
+    from walkie.link import ask_walkie
+
+    try:
+        token = (config.home / "link.token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    try:
+        port = int((config.home / "link.port").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        port = config.port
+    return ask_walkie(port, token, method, path, body) if token else None
+
+
+def stop(config: Config, args) -> int:
+    """Stops the walkie that runs — as Ctrl+C in its terminal would: its brain's Claude Code goes with it."""
+    print("walkie is stopping." if running(config, "POST", "/walkie/stop", {}) is not None else "walkie isn't running.")
+    return 0
+
+
 def status(config: Config, args) -> int:
     from walkie.brain import View, digest, names_of
 
+    asked = running(config, "GET", "/walkie/state")
+    state = asked[1] if asked is not None and asked[0] == 200 and isinstance(asked[1], dict) else None
+    if state is None:
+        print("walkie is not running.")
+    else:
+        count = int(state.get("sessions") or 0)
+        told = [f"{count} live session{'' if count == 1 else 's'}",
+                *([f"the brain on {state['brain']}"] if state.get("brain") else []),
+                f"file access {'on' if state.get('files', True) else 'off'}"]
+        quiet = int(state.get("quiet_min") or 0)
+        print("walkie is running: " + ", ".join(told) + "." + (f" Quiet for {quiet} more minutes." if quiet else ""))
     watchers = make_watchers(config)
     now = time.time()
     sessions, _ = watchers.poll(now)

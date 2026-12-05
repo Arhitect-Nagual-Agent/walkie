@@ -157,8 +157,9 @@ Linux: `sudo apt install libportaudio2` first. Claude Code must be signed in wit
 ```bash
 walkie doctor          # your key, Claude Code and your Claude plan, audio, models, the plugin, the bridge (--json for agents)
 walkie say "Hello"     # your voice and your speaker, in one go
-walkie status          # what walkie sees in your sessions right now — no keys, no audio
+walkie status          # whether walkie runs (its brain, file access), and what it sees in your sessions right now
 walkie run             # "Hey Jarvis…"
+walkie stop            # stops the walkie that runs, from any terminal
 ```
 
 To hack on it, from a clone: `git clone https://github.com/Arhitect-Nagual-Agent/walkie && cd walkie`, a venv,

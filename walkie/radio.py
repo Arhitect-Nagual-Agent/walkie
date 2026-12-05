@@ -188,6 +188,12 @@ class Radio:
     def stop(self) -> None:
         self._stop.set()
 
+    def state(self) -> dict:
+        """What `walkie status` tells of the walkie that runs (walkie.link: walkie's own command line, 0.3.0)."""
+        return {"sessions": len(self.sessions), "files": self.lookup is None or self.lookup.files_open(),
+                "brain": str(getattr(self.brain, "thinks_on", "") or ""),
+                "quiet_min": max(0, -int((self.clock() - self._quiet_until) // 60))}
+
     def step(self) -> None:
         """One idle moment: a frame for the wake word, or news to say."""
         frame = self.mic.read(0.5)

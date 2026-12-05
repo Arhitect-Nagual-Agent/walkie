@@ -528,6 +528,11 @@ class Brain:
         """walkie stops: the session is let go."""
         self._model.close()
 
+    @property
+    def thinks_on(self) -> str:
+        """The model the brain thinks on now, as its session names it («claude-sonnet»): `walkie status` says it."""
+        return str(getattr(self._model, "name", "") or "")
+
     def use(self, model: str) -> str:
         """«think on Sonnet» (0.3.0, the radio's set_brain): the session goes on ``model`` from the next phrase, and
         your choice is kept for walkie's next start. What to say."""
