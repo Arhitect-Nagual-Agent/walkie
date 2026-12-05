@@ -39,6 +39,26 @@ THREE = {"eng": "en", "rus": "ru", "spa": "es", "por": "pt", "fra": "fr", "fre":
          "zho": "zh", "chi": "zh", "cmn": "zh", "kor": "ko"}
 
 
+# how a word sounds, across alphabets (0.3.0, the radio's): «Тектон» is «Tecton», «бэкенд» «Backend», «мастер» «master»
+CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ",
+                    ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "i", "k", "l", "m", "n", "o", "p", "r", "s",
+                     "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya", "i", "i", "e", "g"],
+                    strict=True))
+SOUNDS = (("ph", "f"), ("ck", "k"), ("c", "k"), ("q", "k"), ("x", "ks"), ("w", "v"), ("j", "dzh"), ("y", "i"))
+
+
+def cyrillic(word: str) -> bool:
+    return any("Ѐ" <= letter <= "ӿ" for letter in word)
+
+
+def sounds(word: str) -> str:
+    """A word as it sounds, in Latin letters: Cyrillic transliterated, then c/ck/q → k, x → ks, w → v, j → dzh, y → i."""
+    latin = "".join(CYRILLIC.get(letter, letter) for letter in word.lower())
+    for written, said in SOUNDS:
+        latin = latin.replace(written, said)
+    return latin
+
+
 def code(language: str | None) -> str:
     """A language's two letters, as walkie's files are named: «spa», «es-ES» and «ES» are «es»; "" — unknown."""
     said = (language or "").strip().lower().replace("_", "-").split("-")[0]

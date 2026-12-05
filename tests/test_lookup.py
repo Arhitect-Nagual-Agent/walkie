@@ -238,3 +238,14 @@ def test_the_webs_answer_comes_back_as_data(tmp_path):
     assert lookup.web("weather in Da Nang") == "From the web: Rain, 24 degrees." and searcher.asked == ["weather in Da Nang"]
     assert Lookup(FakeLink(), tmp_path, tmp_path, searcher=Searcher(None)).web("q") == "The web search gave no answer just now."
     assert Lookup(FakeLink(), tmp_path, tmp_path).web("q") == "The web can't be searched here."
+
+
+def test_files_are_found_by_the_stem_of_a_word_and_by_how_a_russian_word_sounds(tmp_path, monkeypatch):
+    downloads, api = home_with_files(tmp_path, monkeypatch)
+    (api / "master-plan.md").write_text("", encoding="utf-8")
+    lookup = Lookup(FakeLink(), tmp_path / "notes", tmp_path)
+    assert "master-plan.md" in lookup.find_files("мастер", [api])  # a Russian word for a Latin name
+    assert "Invoice March.pdf" in lookup.find_files("инвойс", [api])
+    assert "invoice-april.pdf" in lookup.find_files("invoices", [api])  # «invoices» — the stem «invoi»
+    assert lookup.find_files("мост", [api]).startswith("No file")  # a word no name sounds like
+

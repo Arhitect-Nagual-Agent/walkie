@@ -15,6 +15,7 @@ from datetime import datetime
 from fnmatch import fnmatch
 from pathlib import Path
 
+from walkie import lang
 from walkie.link import OFF_BRIDGE
 from walkie.senior import NEVER_FOLDERS, NEVER_NAMES
 
@@ -142,7 +143,7 @@ class Lookup:
             return "Which file? Say words of its name."
         found = []
         for _, path in self._files(self.places(folders)):
-            if all(word in path.name.lower() for word in wanted):
+            if all(_holds(path.name, word) for word in wanted):
                 with contextlib.suppress(OSError):
                     found.append((path.stat().st_mtime, path))
         if not found:
@@ -245,6 +246,15 @@ def disk_roots(platform: str = sys.platform, mask: int | None = None) -> list[st
         with contextlib.suppress(OSError):
             found += sorted(str(p) for p in base.iterdir() if p.is_dir() and not p.is_symlink())
     return found
+
+
+def _holds(name: str, word: str) -> bool:
+    """Whether a file's name holds a word you said: as it is, by its stem («invoices» — «invoi» in «invoice.pdf»), and
+    a Russian word for a Latin name by how it sounds («мастер» in «master-plan.md»; walkie.lang.sounds)."""
+    name, stem = name.lower(), word[:5]
+    if stem in name:
+        return True
+    return lang.cyrillic(word) and not lang.cyrillic(name) and lang.sounds(word)[:5] in lang.sounds(name)
 
 
 def _size(n: int) -> str:
