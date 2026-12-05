@@ -264,7 +264,11 @@ def test_codex_looks_only_at_recent_days_but_finds_any_thread_by_id(tmp_path):
 
 
 def codex_rollout(home: Path, thread: str, *lines: dict, source: str = "user", mtime: float = T0) -> Path:
-    path = home / "sessions" / "2026" / "11" / "28" / f"rollout-2026-11-28T10-00-00-{thread}.jsonl"
+    # in the folder of its day, as Codex keeps it — T0's, not a date of its own: the watcher looks at the days up to
+    # the time it is asked at (the folder 2026/11/28 passed only while the wall clock was within a week of it)
+    day = time.gmtime(T0)
+    path = (home / "sessions" / time.strftime("%Y/%m/%d", day)
+            / f"rollout-{time.strftime('%Y-%m-%dT%H-%M-%S', day)}-{thread}.jsonl")
     if not path.exists():
         write(path, {"type": "session_meta", "timestamp": iso(T0 - 100),
                      "payload": {"id": thread, "cwd": "/work/app", "thread_source": source}})
