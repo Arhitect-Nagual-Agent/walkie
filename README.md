@@ -162,6 +162,7 @@ walkie say "Hello"     # your voice and your speaker, in one go
 walkie status          # whether walkie runs (its brain, file access), and what it sees in your sessions right now
 walkie run             # "Hey Jarvis…"
 walkie stop            # stops the walkie that runs, from any terminal
+walkie autostart on    # walkie starts when you sign in, with no window (off takes it away)
 ```
 
 To hack on it, from a clone: `git clone https://github.com/Arhitect-Nagual-Agent/walkie && cd walkie`, a venv,

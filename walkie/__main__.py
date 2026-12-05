@@ -65,11 +65,18 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("say", help="speak a text through your voice").add_argument("text", nargs="+")
     commands.add_parser("files", help="file access: closed by voice, opened only here").add_argument(
         "state", choices=["on", "off"])
+    commands.add_parser("autostart", help="start walkie when you sign in, or not").add_argument(
+        "state", choices=["on", "off"])
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if args.command == "files":  # needs no settings: it must work whatever else is missing
         return files_access(args.state)
+    if args.command == "autostart":  # nor does this (0.3.0, the radio's)
+        from walkie import autostart
+
+        print(autostart.turn(args.state == "on"))
+        return 0
     try:
         config = Config.load()
     except ConfigError as error:  # named, so it can be fixed — not a traceback
@@ -143,52 +150,63 @@ def make_watchers(config: Config, linked=set, asks=dict):
     return Watchers(*parts)
 
 
+_FILE: list[logging.Handler] = []  # walkie.log's own handler, once logs() made it
+
+
+def tell(text: str) -> None:
+    """What `walkie run` says on starting: printed, and written to walkie.log too — started at sign-in (walkie autostart)
+    it has no window, and the log is where it says why it stopped. Not to the console twice."""
+    print(text)
+    for handler in _FILE:
+        handler.handle(log.makeRecord(log.name, logging.WARNING, __file__, 0, text, (), None))
+
+
 def run(config: Config, args) -> int:
     from walkie.wake import ensure_models
 
     logs(config, debug=args.debug)
     if not config.elevenlabs_key:
-        print(f"Missing: ELEVENLABS_API_KEY. Put it into {config.home / 'config.env'} — see `walkie doctor`.")
+        tell(f"Missing: ELEVENLABS_API_KEY. Put it into {config.home / 'config.env'} — see `walkie doctor`.")
         return 2
     claude = config.claude_exe()
     if not claude or not os.path.isfile(claude):
-        print("Claude Code not found: walkie thinks with it, on your Claude subscription. Install it and sign in, "
+        tell("Claude Code not found: walkie thinks with it, on your Claude subscription. Install it and sign in, "
               "or set WALKIE_CLAUDE — see `walkie doctor`.")
         return 2
     if is_shim(claude):
-        print(f"Claude Code {claude} {NATIVE}.")
+        tell(f"Claude Code {claude} {NATIVE}.")
         return 2
     lacks = brain_lacks(claude)  # what can't be told is no reason not to start: the log says what failed
     if lacks and not claude_version(claude) > TESTED:
-        print(f"Claude Code {claude} is too old for walkie's brain (it has no {lacks[0]}): `claude update`.")
+        tell(f"Claude Code {claude} is too old for walkie's brain (it has no {lacks[0]}): `claude update`.")
         return 2
     if lacks:  # newer than walkie was tested with: its --help may only hide the flag, as it hides --system-prompt-file
-        print(f"Note: Claude Code {claude} doesn't list {lacks[0]} in its --help. It is newer than walkie was tested "
+        tell(f"Note: Claude Code {claude} doesn't list {lacks[0]} in its --help. It is newer than walkie was tested "
               f"with ({'.'.join(map(str, TESTED))}) and may only hide it: starting — if walkie's brain doesn't answer, "
               f"{config.home / 'walkie.log'} says why.")
     login = claude_login(claude)
     if login is not None and not login["loggedIn"]:
-        print(f"Claude Code is not signed in: {SIGN_IN} — walkie's brain runs on your Claude subscription.")
+        tell(f"Claude Code is not signed in: {SIGN_IN} — walkie's brain runs on your Claude subscription.")
         return 2
     ok, said = subscription(login, chosen_brain(config.home, config.brain_model))
     if ok is False:  # signed in, not with your Claude account: said, not refused — `auth status` also sees an
-        print(f"Warning: {said}.")  # apiKeyHelper of your settings, which walkie's brain doesn't load
+        tell(f"Warning: {said}.")  # apiKeyHelper of your settings, which walkie's brain doesn't load
     problems = ensure_models(config.models_dir, config.wake_model)
     if problems:
-        print("\n".join(problems))
+        tell("\n".join(problems))
         return 2
     try:
         radio, link = build(config)
     except OSError as error:  # the port is taken: said plainly, not as a traceback
-        print(f"walkie could not start on port {config.port}: {error}. Is walkie already running? "
+        tell(f"walkie could not start on port {config.port}: {error}. Is walkie already running? "
               "(WALKIE_PORT sets another port.)")
         return 2
     except ValueError as error:  # a microphone or a speaker named in the settings that is not there
-        print(error)
+        tell(error)
         return 2
     link.start()
     config.write_port(link.port)
-    print(f"walkie is listening. Say «Hey {config.name}». Ctrl+C to stop. Log: {config.home / 'walkie.log'}")
+    tell(f"walkie is listening. Say «Hey {config.name}». Ctrl+C to stop. Log: {config.home / 'walkie.log'}")
     try:
         radio.run()
     except KeyboardInterrupt:
@@ -251,7 +269,7 @@ def ask_keys(config: Config, env_file: Path) -> int:
 
 
 def doctor(config: Config, args) -> int:
-    from walkie import install
+    from walkie import autostart, install
     from walkie.wake import PINNED
 
     rows: list[dict] = []
@@ -296,6 +314,8 @@ def doctor(config: Config, args) -> int:
           optional=True)
     check("Diary", config.diary, str(config.home / "diary") if config.diary else "off — WALKIE_DIARY=1 keeps your "
                                                                                  "conversations, by day", optional=True)
+    starts, where = autostart.status()
+    check("Autostart", starts, where, optional=True)
     with socket.socket() as probe:
         free = probe.connect_ex(("127.0.0.1", config.port)) != 0
     check(f"Port {config.port}", free, "free" if free else "taken — is walkie already running?")
@@ -455,6 +475,7 @@ def logs(config: Config, debug: bool) -> None:
     log.addHandler(handler)
     log.addHandler(console)
     log.setLevel(logging.DEBUG if debug else logging.INFO)
+    _FILE[:] = [handler]
 
 
 EXAMPLE_ENV = (Path(__file__).resolve().parent / "config.env.example").read_text(encoding="utf-8") \
