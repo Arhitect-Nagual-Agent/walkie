@@ -245,3 +245,51 @@ def test_what_the_senior_is_busy_with_is_known(tmp_path: Path):
     now[0] += 49 * 3600
     assert senior.status() == ""  # older than two days: not told
 
+
+def test_the_last_weeks_commits_go_with_the_question(tmp_path: Path):
+    run = FakeRun(ANSWER)
+    api, docs, api_tests = tmp_path / "api", tmp_path / "docs", tmp_path / "api" / "tests"
+    for folder in (api, docs, api_tests):
+        folder.mkdir(parents=True, exist_ok=True)
+    logs = {"api": "2026-12-04 add pagination", "tests": "2026-12-04 add pagination", "docs": ""}
+
+    def git(folder):  # a session in the repository's subfolder: the same commits, told once
+        return logs[folder.name]
+
+    senior = Senior(tmp_path / "s", tmp_path / "n", exe=lambda: "claude", runner=run, flags=lambda exe: {"--json-schema"},
+                    git=git, home=tmp_path / "home")
+    ask(senior, "what did we do this week?", [api, docs, api_tests])
+    prompt = run.kwargs[0]["input"]
+    assert "Commits of the last week" in prompt and prompt.count("add pagination") == 1
+
+
+def test_a_weeks_commits_are_read_from_git_itself(tmp_path: Path):
+    import shutil
+
+    import pytest
+
+    from walkie.senior import week_of_commits
+
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "api"
+    repo.mkdir()
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=30)
+    (repo / "app.py").write_text("x = 1", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=30)
+    subprocess.run(["git", *who, "-C", str(repo), "commit", "-q", "-m", "add pagination"], check=True, timeout=30)
+    assert week_of_commits(repo).endswith("add pagination") and week_of_commits(tmp_path / "nothing") == ""
+    old = tmp_path / "old"  # a commit of ten days ago is not this week's
+    old.mkdir()
+    subprocess.run(["git", "init", "-q", str(old)], check=True, timeout=30)
+    (old / "a.py").write_text("y = 2", encoding="utf-8")
+    subprocess.run(["git", "-C", str(old), "add", "."], check=True, timeout=30)
+    import datetime
+    import os
+
+    then = (datetime.datetime.now() - datetime.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S")
+    subprocess.run(["git", *who, "-C", str(old), "commit", "-q", "-m", "old work"], check=True, timeout=30,
+                   env={**os.environ, "GIT_AUTHOR_DATE": then, "GIT_COMMITTER_DATE": then})
+    assert week_of_commits(old) == ""
+
